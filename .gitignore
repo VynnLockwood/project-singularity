@@ -1,5 +1,6 @@
 .env
 dozzle/users.yml
+dozzle/session_secret
 nginx/certs/
 __pycache__/
 *.pyc
@@ -13,3 +14,4 @@ next-env.d.ts
 *.tsbuildinfo
 .pytest_cache/
 .superpowers/
+voyager.env

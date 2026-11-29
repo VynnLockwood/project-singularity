@@ -31,14 +31,14 @@ services:
   nginx:
     image: nginx:1.27-alpine
     ports:
-      - "8088:80"
+      - "127.0.0.1:8088:80"
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
     depends_on:
       - web
       - api
       - mcp
-      - dozzle
+      - voyager
     networks: [edge, internal]
     restart: unless-stopped
 
@@ -151,7 +151,8 @@ services:
       EVENTS: 1
       PING: 1
       VERSION: 1
-      POST: 0
+      POST: 1
+      SYSTEM: 1
       EXEC: 0
       IMAGES: 0
       VOLUMES: 0
@@ -164,18 +165,20 @@ services:
     networks: [monitor]
     restart: unless-stopped
 
-  dozzle:
-    image: amir20/dozzle:latest
+  # Voyager monitor. Image built from VynnLockwood/voyager-project @ 6a025f3:
+  #   docker build -t voyager:6a025f3 https://github.com/VynnLockwood/voyager-project.git#6a025f3
+  voyager:
+    image: voyager:6a025f3
+    # env_file is passed verbatim (no $ interpolation), so bcrypt hashes survive.
+    env_file: voyager.env
     environment:
-      DOZZLE_BASE: /monitor
-      DOZZLE_AUTH_PROVIDER: simple
-      DOZZLE_AUTH_TTL: 24h
-      DOZZLE_REMOTE_HOST: tcp://socket-proxy:2375|singularity
-      DOZZLE_NO_ANALYTICS: "true"
-      DOZZLE_ENABLE_ACTIONS: "false"
-      DOZZLE_ENABLE_SHELL: "false"
+      DOCKER_HOST: tcp://socket-proxy:2375
+      HOST_PROC: /host/proc
+      VOYAGER_DATA_DIR: /data
+    pid: host
     volumes:
-      - ./dozzle:/data:ro
+      - /proc:/host/proc:ro
+      - voyager_data:/data
     expose: ["8080"]
     depends_on:
       - socket-proxy
@@ -194,3 +197,4 @@ volumes:
   pgdata: {}
   backups: {}
   scriptfiles: {}
+  voyager_data: {}
