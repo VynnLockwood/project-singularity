@@ -63,13 +63,31 @@ def test_allowed_schemas_includes_crm(crm):
     assert dump_model.allowed_schemas() == ["master", "crm"]
 
 
-def test_enum_column_refused_on_export(crm):
+def test_enum_column_exports(crm):
+    from schema import export
     crm.execute("CREATE TYPE crm.mood AS ENUM ('a', 'b')")
-    crm.execute("CREATE TABLE crm.p (id int, m crm.mood)")
+    crm.execute("CREATE TABLE crm.p (id int, m crm.mood DEFAULT 'a')")
     with ro_connection() as conn:
-        with pytest.raises(dump_model.ExportError) as e:
-            dump_model.read_model(conn, "crm")
-    assert e.value.status == 422 and "mood" in str(e.value)
+        model = dump_model.read_model(conn, "crm")
+    assert model["enums"] == [{"name": "mood", "labels": ["a", "b"]}]
+    sql = export.render_structure(model, "crm")
+    assert "CREATE TYPE \"crm\".\"mood\" AS ENUM ('a', 'b');" in sql
+    assert sql.index("CREATE TYPE") < sql.index("CREATE TABLE")
+
+
+def test_partitioned_table_exports(crm):
+    from schema import export
+    crm.execute("CREATE TABLE crm.pt (id int, ts timestamptz NOT NULL, PRIMARY KEY (id, ts)) PARTITION BY RANGE (ts)")
+    crm.execute("CREATE TABLE crm.pt_2026 PARTITION OF crm.pt FOR VALUES FROM ('2026-01-01') TO ('2027-01-01')")
+    crm.execute("CREATE TABLE crm.pt_default PARTITION OF crm.pt DEFAULT")
+    with ro_connection() as conn:
+        model = dump_model.read_model(conn, "crm")
+    sql = export.render_structure(model, "crm")
+    assert ") PARTITION BY RANGE (ts);" in sql
+    assert 'PARTITION OF "crm"."pt" FOR VALUES FROM' in sql
+    assert 'PARTITION OF "crm"."pt" DEFAULT;' in sql
+    assert sql.index('CREATE TABLE "crm"."pt" (') < sql.index("PARTITION OF")
+    assert sql.count("PRIMARY KEY") == 1
 
 
 def test_builtin_types_still_export(crm):
