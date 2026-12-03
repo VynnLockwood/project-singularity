@@ -24,16 +24,31 @@ def allowed_schemas() -> list[str]:
 
 
 _TABLES = """
-SELECT c.oid, c.relname AS name, c.relkind, c.relispartition, obj_description(c.oid, 'pg_class') AS comment
+SELECT c.oid, c.relname AS name, c.relkind, c.relispartition, obj_description(c.oid, 'pg_class') AS comment,
+       CASE WHEN c.relkind = 'p' THEN pg_get_partkeydef(c.oid) END AS partition_key,
+       CASE WHEN c.relispartition THEN pg_get_expr(c.relpartbound, c.oid) END AS partition_bound,
+       (SELECT i.inhparent FROM pg_inherits i WHERE i.inhrelid = c.oid AND c.relispartition) AS parent_oid
 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE n.nspname = %s AND c.relkind IN ('r', 'p')
 ORDER BY c.relname
 """
 
+_ENUMS = """
+SELECT t.oid, t.typname AS name,
+       array_agg(e.enumlabel ORDER BY e.enumsortorder) AS labels
+FROM pg_type t
+JOIN pg_namespace n ON n.oid = t.typnamespace
+JOIN pg_enum e ON e.enumtypid = t.oid
+WHERE n.nspname = %s AND t.typtype = 'e'
+GROUP BY t.oid, t.typname
+ORDER BY t.typname
+"""
+
 _COLUMNS = """
 SELECT a.attrelid AS rel, a.attname AS name, format_type(a.atttypid, a.atttypmod) AS type,
        NOT a.attnotnull AS nullable, pg_get_expr(d.adbin, d.adrelid) AS "default",
-       a.attidentity AS identity, a.attgenerated AS generated, tn.nspname AS type_schema, col_description(a.attrelid, a.attnum) AS comment
+       a.attidentity AS identity, a.attgenerated AS generated, tn.nspname AS type_schema, ty.typtype AS type_kind, ty.oid AS type_oid,
+       col_description(a.attrelid, a.attnum) AS comment
 FROM pg_attribute a
 JOIN pg_class c ON c.oid = a.attrelid
 JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -50,7 +65,7 @@ SELECT k.conrelid AS rel, k.conname AS name, k.contype AS kind,
 FROM pg_constraint k
 JOIN pg_class c ON c.oid = k.conrelid
 JOIN pg_namespace n ON n.oid = c.relnamespace
-WHERE n.nspname = %s AND k.contype IN ('p', 'u', 'c', 'f', 'x')
+WHERE n.nspname = %s AND k.contype IN ('p', 'u', 'c', 'f', 'x') AND k.conparentid = 0
 ORDER BY k.conrelid, k.conname
 """
 
@@ -60,7 +75,7 @@ FROM pg_index i
 JOIN pg_class ic ON ic.oid = i.indexrelid
 JOIN pg_class c ON c.oid = i.indrelid
 JOIN pg_namespace n ON n.oid = c.relnamespace
-WHERE n.nspname = %s AND c.relkind IN ('r', 'p')
+WHERE n.nspname = %s AND c.relkind IN ('r', 'p') AND NOT ic.relispartition
   AND NOT EXISTS (
     SELECT 1 FROM pg_constraint k
     WHERE k.conindid = i.indexrelid AND k.conrelid = i.indrelid AND k.contype IN ('p', 'u', 'x')
@@ -88,15 +103,18 @@ def read_model(conn, schema: str) -> dict:
         return conn.execute(sql, (schema,)).fetchall()
 
     rows = fetch(_TABLES)
-    for t in rows:
-        if t["relkind"] == "p" or t["relispartition"]:
-            raise ExportError(
-                f'Table {_q(t["name"])} is {"a partition" if t["relispartition"] else "partitioned"}; '
-                "partitioned tables cannot be exported.", 422)
+    enums = fetch(_ENUMS)
+    enum_oids = {e["oid"] for e in enums}
 
+    names = {t["oid"]: t["name"] for t in rows}
     tables = {t["oid"]: {"name": t["name"], "comment": t["comment"], "columns": [],
-                         "constraints": [], "indexes": [], "references": []}
+                         "constraints": [], "indexes": [], "references": [],
+                         "partition_key": t["partition_key"], "partition_bound": t["partition_bound"],
+                         "partition_of": names.get(t["parent_oid"])}
               for t in rows}
+    for t in tables.values():
+        if t["partition_of"]:
+            t["references"].append(t["partition_of"])
 
     for c in fetch(_COLUMNS):
         t = tables.get(c["rel"])
@@ -106,10 +124,11 @@ def read_model(conn, schema: str) -> dict:
             raise ExportError(
                 f'Column {_q(t["name"])}.{_q(c["name"])} is a generated column; '
                 "generated columns cannot be exported.", 422)
-        if c["type_schema"] != "pg_catalog":
+        is_enum = c["type_kind"] == "e" and c["type_oid"] in enum_oids
+        if c["type_schema"] != "pg_catalog" and not is_enum:
             raise ExportError(
                 f'Column {_q(t["name"])}.{_q(c["name"])} has type {c["type"]} from schema '
-                f'{_q(c["type_schema"])}; only built-in (pg_catalog) types can be exported.', 422)
+                f'{_q(c["type_schema"])}; only built-in (pg_catalog) types and enums of this schema can be exported.', 422)
         default = c["default"]
         if default is not None and "nextval(" in default:
             raise ExportError(
@@ -144,7 +163,7 @@ def read_model(conn, schema: str) -> dict:
     out = sorted(kept.values(), key=lambda t: t["name"])
     for t in out:
         t["references"].sort()
-    return {"tables": out}
+    return {"tables": out, "enums": [{"name": e["name"], "labels": list(e["labels"])} for e in enums]}
 
 
 def table_order(model: dict) -> list[str]:

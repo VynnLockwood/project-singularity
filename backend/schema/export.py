@@ -78,17 +78,30 @@ def render_structure(model: dict, schema: str) -> str:
     out = ["SET client_encoding = 'UTF8';", "SET standard_conforming_strings = on;",
            f"CREATE SCHEMA IF NOT EXISTS {_ident(schema)};", f"SET search_path TO {_ident(schema)};", ""]
     tables = _ordered(model)
+    for e in model.get("enums", []):
+        labels = ", ".join(_lit(x) for x in e["labels"])
+        out.append(f"CREATE TYPE {_qualified(schema, e['name'])} AS ENUM ({labels});")
+    if model.get("enums"):
+        out.append("")
     for t in tables:
+        qt = _qualified(schema, t["name"])
+        if t.get("partition_of"):
+            sub = f" PARTITION BY {t['partition_key']}" if t.get("partition_key") else ""
+            out.append(f"CREATE TABLE {qt} PARTITION OF {_qualified(schema, t['partition_of'])} "
+                       f"{t['partition_bound']}{sub};")
+            out.append("")
+            continue
         lines = [_column_line(c) for c in t["columns"]]
         lines += [f"CONSTRAINT {_ident(k['name'])} {k['definition']}"
                   for k in t["constraints"] if k["kind"] in ("p", "u", "c")]
-        out.append(f"CREATE TABLE {_qualified(schema, t['name'])} (\n  " + ",\n  ".join(lines) + "\n);")
+        tail = f" PARTITION BY {t['partition_key']}" if t.get("partition_key") else ""
+        out.append(f"CREATE TABLE {qt} (\n  " + ",\n  ".join(lines) + f"\n){tail};")
         out.append("")
     for t in tables:
         qt = _qualified(schema, t["name"])
         if t.get("comment") is not None:
             out.append(f"COMMENT ON TABLE {qt} IS {_lit(t['comment'])};")
-        for c in t["columns"]:
+        for c in ([] if t.get("partition_of") else t["columns"]):
             if c.get("comment") is not None:
                 out.append(f"COMMENT ON COLUMN {qt}.{_ident(c['name'])} IS {_lit(c['comment'])};")
     return "\n".join(out) + "\n"
@@ -101,13 +114,17 @@ def render_foreign_keys(model: dict, schema: str) -> str:
 
 
 def render_indexes(model: dict) -> str:
-    out = [f"{i['definition']};" for t in _ordered(model) for i in t["indexes"]]
+    # pg_get_indexdef writes a partitioned parent's index as ON ONLY; plain ON also builds it on every partition
+    out = [f"{i['definition'].replace(' ON ONLY ', ' ON ', 1) if t.get('partition_key') else i['definition']};"
+           for t in _ordered(model) for i in t["indexes"]]
     return "\n".join(out) + "\n" if out else ""
 
 
 def render_identity_fix(model: dict, schema: str) -> str:
     out = []
     for t in _ordered(model):
+        if t.get("partition_of"):
+            continue
         qt = _qualified(schema, t["name"])
         for c in t["columns"]:
             if not c.get("identity"):
@@ -234,6 +251,8 @@ class Export:
         if self.data:
             by_name = {t["name"]: t for t in model["tables"]}
             for name in table_order(model):
+                if by_name[name].get("partition_of"):
+                    continue
                 if self.fmt == "copy":
                     yield from self._copy_table(by_name[name])
                 else:
@@ -332,7 +351,10 @@ def open_export(schema: str, *, data: bool, cap: int, fmt: str = "insert") -> Ex
         counts: dict[str, int] = {}
         if data:
             total = 0
+            by_name = {t["name"]: t for t in model["tables"]}
             for name in table_order(model):
+                if by_name[name].get("partition_of"):
+                    continue
                 n = conn.execute(f"SELECT count(*) AS n FROM {_qualified(schema, name)}").fetchone()["n"]
                 counts[name] = n
                 total += n
