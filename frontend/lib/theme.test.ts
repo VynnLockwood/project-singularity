@@ -62,3 +62,7 @@ it("keeps faint text readable over the bright part of the sky", () => {
 it("grows the fields card with a wide table, so rows never run onto the bare sky", () => {
   expect(legacy()).toMatch(/\.fields-panel \{ width: fit-content; min-width: 100%; \}/);
 });
+it("blurs nothing that sits over the moving sky", () => {
+  for (const r of css("shell.css").split("}").filter((r) => /\.shell-(rail|top)\b/.test(r.split("{")[0])))
+    expect(r).not.toMatch(/blur\(/);
+});

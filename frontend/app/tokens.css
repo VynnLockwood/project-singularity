@@ -30,7 +30,7 @@
 
   /* glass over the sky */
   --glass: color-mix(in srgb, var(--surface-1) 76%, transparent);
-  --glass-rail: color-mix(in srgb, var(--void) 60%, transparent);
+  --glass-rail: color-mix(in srgb, var(--void) 78%, transparent);
   --line-glass: color-mix(in srgb, var(--disk-hot) 18%, transparent);
   --scrim-top: 35%;
   --scrim-bottom: 45%;

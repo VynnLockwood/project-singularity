@@ -1,5 +1,6 @@
 import { t, type Locale } from "@/lib/i18n";
 import { Button } from "@/components/ui";
+import { SpinningSky } from "./SpinningSky";
 
 interface Props {
   locale: Locale;
@@ -12,7 +13,9 @@ interface Props {
 export function Home({ locale, loginUrl, loading }: Props) {
   return (
     <main className="signin">
-      <div className="signin-sky" role="img" aria-label="A black hole with a glowing accretion disk" />
+      <div className="signin-sky" role="img" aria-label="A black hole with a glowing accretion disk">
+        <SpinningSky />
+      </div>
       <div className="signin-card">
         <span className="shell-brand-mark signin-mark" aria-hidden="true" />
         <h1 className="signin-title">{t(locale, "appName")}</h1>
