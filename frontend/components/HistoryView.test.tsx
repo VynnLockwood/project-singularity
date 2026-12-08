@@ -97,6 +97,15 @@ describe("HistoryView list", () => {
   });
 });
 
+describe("HistoryView timeline", () => {
+  it("shows the three newest changes above the list", async () => {
+    listChanges.mockResolvedValue(page([applied(9), applied(8), applied(7), applied(6)]));
+    render(<HistoryView me={me()} live={[]} />);
+    const strip = await screen.findByRole("list", { name: "Latest changes" });
+    expect(Array.from(strip.querySelectorAll("li strong")).map((e) => e.textContent)).toEqual(["Change 9", "Change 8", "Change 7"]);
+  });
+});
+
 describe("HistoryView Show more", () => {
   it("appears only when the server says more exist, raises the limit by 50, and keeps rows when it fails", async () => {
     listChanges.mockResolvedValueOnce(page([applied(3)], true));

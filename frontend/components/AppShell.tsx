@@ -9,6 +9,7 @@ import { useChanges } from "@/lib/useChanges";
 import { useRoute } from "@/lib/useRoute";
 import { ToastProvider, useToast } from "@/components/ui";
 import { ActivityView } from "./ActivityView";
+import { ChatTiles } from "./ChatTiles";
 import { ChatView } from "./ChatView";
 import { CommandPalette } from "./CommandPalette";
 import { ConnectView } from "./ConnectView";
@@ -20,6 +21,7 @@ import { DuplicatesView } from "./DuplicatesView";
 import { NotFound } from "./NotFound";
 import { Rail } from "./Rail";
 import { ReviewTray } from "./ReviewTray";
+import { ReviewList, SupportCard } from "./SideColumn";
 import { ProfileView } from "./ProfileView";
 import { ScriptsTab } from "./ScriptsTab";
 import { SettingsView } from "./SettingsView";
@@ -102,7 +104,19 @@ function Shell({ me, onLogout }: Props) {
         {changes.error && <p className="problems" role="alert">{changes.error}</p>}
         <main id="content" className="content" tabIndex={-1}>
           {view === "chat" && (
-            <ChatView me={me} live={live} onDecide={changes.decide} busy={busy} draft={draft} onDraftUsed={() => setDraft("")} />
+            <div className="with-aside">
+              <div className="chat-page">
+                <ChatTiles role={me.role} waiting={mine.length} />
+                <ChatView me={me} live={live} onDecide={changes.decide} busy={busy} draft={draft} onDraftUsed={() => setDraft("")} />
+              </div>
+              <aside className="side-column" aria-label="Beside the chat">
+                <ReviewList changes={mine} onOpen={openTray} />
+                {me.role !== "viewer" && (
+                  <SupportCard title="Connect your AI" text="Use the same tools from Claude or Gemini over MCP." action="Create a link"
+                    onClick={() => navigate({ view: "connect" })} />
+                )}
+              </aside>
+            </div>
           )}
           {view === "database" && (
             <DatabaseView me={me} live={live} route={route} navigate={navigate} refreshKey={schemaKey} onProposed={onProposed}
@@ -110,7 +124,15 @@ function Shell({ me, onLogout }: Props) {
           )}
           {view === "data" && <DataView me={me} live={live} route={route} navigate={navigate} refreshKey={schemaKey} onProposed={onProposed} />}
           {route.view === "query" && <IntelligentQueryView me={me} route={route} navigate={navigate} />}
-          {route.view === "import" && me.role !== "viewer" && <ImportView me={me} route={route} navigate={navigate} />}
+          {route.view === "import" && me.role !== "viewer" && (
+            <div className="with-aside">
+              <ImportView me={me} route={route} navigate={navigate} />
+              <aside className="side-column" aria-label="About import">
+                <SupportCard title="How it works" text="The assistant matches your columns and plans the mapping. You check it and submit it for approval."
+                  action="Open Activity" onClick={() => navigate({ view: "activity" })} />
+              </aside>
+            </div>
+          )}
           {view === "import" && me.role === "viewer" && <NotFound path="/import" onHome={() => navigate({ view: "chat" })} />}
           {view === "duplicates" && <DuplicatesView me={me} refreshKey={appliedCount} onProposed={onProposed} />}
           {view === "scripts" && me.role !== "viewer" && <ScriptsTab canEdit />}
