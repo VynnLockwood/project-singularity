@@ -332,9 +332,14 @@ textarea.code { width: 100%; color: var(--text); }
 /* ---- space chrome: fixed English labels in condensed capitals ---- */
 .shell-brand-name, .shell-nav-item, .shell-review, .ui-button, .button, .tab, .ui-badge, .badge, .ui-panel-title { font-family: var(--font-title); text-transform: uppercase; letter-spacing: 0.1em; }
 .ident, .ui-button code, .ui-panel-title code, .shell-me, .shell-role { font-family: var(--font-text); text-transform: none; letter-spacing: normal; }
-.shell-nav-item[aria-current="page"], .shell-rail[data-more="open"] .shell-nav-item[aria-current="page"] { background: var(--surface-3); box-shadow: none; }
-.shell-nav-item[aria-current="page"] > .ui-icon { width: 8px; height: 8px; margin: 0 5px; overflow: hidden; border-radius: 50%; background: var(--blueshift); color: transparent; box-shadow: 0 0 10px var(--blueshift); }
-.shell-nav-item[aria-current="page"] > .ui-icon * { visibility: hidden; }
+@media (min-width: 721px) {
+  .shell-nav-item[aria-current="page"] { background: var(--surface-3); box-shadow: none; }
+  .shell-nav-item[aria-current="page"] > .ui-icon { color: var(--blueshift); }
+}
+@media (min-width: 1101px) {
+  .shell-nav-item[aria-current="page"] > .ui-icon { width: 8px; height: 8px; margin: 0 5px; overflow: hidden; border-radius: 50%; background: var(--blueshift); color: transparent; box-shadow: 0 0 10px var(--blueshift); }
+  .shell-nav-item[aria-current="page"] > .ui-icon * { visibility: hidden; }
+}
 .shell-brand-mark { box-shadow: 0 0 0 2px var(--text); }
 .shell-brand-mark::after { display: none; }
 .shell-review[data-waiting="true"] { background: var(--disk); border-color: var(--disk); color: var(--on-disk); }
@@ -370,3 +375,4 @@ textarea.code { width: 100%; color: var(--text); }
 @media (max-width: 1300px) { .with-aside { grid-template-columns: minmax(0, 1fr); } .side-column { display: none; } }
 @media (max-width: 860px) { .chat-page { height: auto; } }
 @media (max-width: 720px) { .chat-tiles { display: none; } .timeline { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); } }
+.fields-panel { width: fit-content; min-width: 100%; }
