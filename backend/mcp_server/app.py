@@ -42,7 +42,7 @@ Never say a change is applied until its status is 'applied'.
 History: list_changes and get_change; approvers also have get_audit_log, revert_change and list_pending.
 A stale change is re-checked with recheck_change.
 Data quality: find_duplicates, list_duplicates, get_duplicate, then merge_duplicates (a data change), dismiss_duplicate or reopen_duplicate.
-Settings, gate rules and roles: get_settings, get_rule_history and list_users, then propose_config_change. These always wait for an approver; a role change needs an admin to approve.
+Settings, gate rules and roles: get_settings, get_rule_history and list_users, then propose_config_change. These always wait for an approver; a role change needs an admin to approve (making or unmaking an admin: the god admin).
 Database access (admins only): get_user_access and set_user_access read and replace one person's per-database grants; applied at once and audited.
 Backups (approvers): create_backup and list_backups. Restoring is done by a person, not here.
 Whole SQL files: submit_script parses a pg_dump-style script into the same gated operations (small scripts inline;
@@ -53,7 +53,8 @@ to run the insert. If a call fails, resend the same seq.
 A person's spreadsheet: read it yourself, call match_data with its headers and a sample of rows (and get_import_recipe)
 to learn which tables, columns and rows already exist, design the mapping yourself, then load it through the gate with
 begin_load/append_rows/finish_load or submit_script.
-If a tool the user needs is not available to them, say that a higher role (editor, approver or admin) has it.
+Before saying a role or access is missing, call whoami: the role and the per-database access are separate settings,
+and a tool list cached before a role change is fixed by reconnecting this server, not by another role change.
 """
 
 
@@ -113,6 +114,11 @@ async def get_rules() -> dict:
 
 
 DB_NOTE = "A 'database' is a Postgres schema; `schema` defaults to master. Call list_schemas to see them."
+
+
+@mcp.tool(name="whoami", description="Your role and the databases you can reach, as stored right now. Call it before telling the user they lack a role or access.")
+async def whoami() -> dict:
+    return await run("whoami")
 
 
 @mcp.tool(name="list_schemas", description="The databases (Postgres schemas) you can read and change, with table counts and comments. master is the default.")
@@ -239,7 +245,7 @@ async def get_change(change_id: int) -> dict:
     name="approve_change",
     description=(
         "Approve and apply a pending change. ONLY call this after the user has seen the diff and explicitly "
-        "confirmed. Editors can approve their own data changes; schema changes need an approver."
+        "confirmed. Editors can approve their own data changes; schema changes need an approver on that database."
     ),
 )
 async def approve_change(change_id: int) -> dict:

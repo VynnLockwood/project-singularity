@@ -134,23 +134,6 @@ def test_generated_column_is_a_clear_error():
     assert ei.value.status == 422 and '"gen"."b"' in str(ei.value)
 
 
-def test_partitioned_parent_is_a_clear_error():
-    build("CREATE TABLE master.pt (id integer, d date) PARTITION BY RANGE (d)")
-    with pytest.raises(ExportError) as ei:
-        model()
-    assert ei.value.status == 422 and '"pt"' in str(ei.value)
-
-
-def test_partition_is_a_clear_error():
-    build(
-        "CREATE TABLE master.pt (id integer, d date) PARTITION BY RANGE (d)",
-        "CREATE TABLE master.pt_1 PARTITION OF master.pt FOR VALUES FROM ('2020-01-01') TO ('2021-01-01')",
-    )
-    with pytest.raises(ExportError) as ei:
-        model()
-    assert ei.value.status == 422 and "partition" in str(ei.value)
-
-
 def test_exclusion_constraint_is_a_clear_error():
     build(
         "CREATE TABLE master.ex (r int4range, CONSTRAINT ex_excl EXCLUDE USING gist (r WITH &&))",

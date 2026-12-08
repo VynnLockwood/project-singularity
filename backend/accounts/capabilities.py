@@ -11,6 +11,7 @@ ROLE_SUMMARY = [
     "Edit data, import files, propose schema changes",
     "Approve changes, settings, backups",
     "Manage users, roles and who can reach each database",
+    "Make and unmake admins; cannot be changed by anyone",
 ]
 
 

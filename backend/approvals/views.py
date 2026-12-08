@@ -43,7 +43,7 @@ def changes(request):
 @endpoint("GET")
 def change_detail(request, change_id):
     change = Change.objects.select_related("requester", "decided_by").filter(pk=change_id).first()
-    if change is None:
+    if change is None or not service.can_see(request.user, change):
         return error("not found", 404)
     return JsonResponse(service.serialize(change))
 

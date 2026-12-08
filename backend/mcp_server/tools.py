@@ -32,9 +32,10 @@ TOOL_ROLES = {
     "propose_config_change": "editor",
     "list_users": "approver",
     "get_change": "editor",
-    "approve_change": "approver",   # deciding (not proposing) a change is a human's job
-    "reject_change": "approver",
-    "list_pending": "approver",
+    "whoami": "viewer",
+    "approve_change": "editor",     # editors decide their own data changes; service.can_decide has the rules
+    "reject_change": "editor",
+    "list_pending": "editor",
     "submit_script": "editor",
     "validate_script": "editor",
     "get_script": "editor",
@@ -64,7 +65,7 @@ TOOL_ROLES = {
     "set_user_access": "admin",
 }
 
-RANK = {"viewer": 0, "editor": 1, "approver": 2, "admin": 3}
+RANK = {"viewer": 0, "editor": 1, "approver": 2, "admin": 3, "owner": 4}
 
 # What each newer tool is for, in the words an AI client reads. One text, used by both the MCP
 # server (mcp_server/app.py) and the web chat (chat/toolspecs.py), so the two cannot drift apart.
@@ -427,7 +428,27 @@ def list_schemas(user) -> dict:
     """The databases (Postgres schemas) this user can read, `master` first; others are left out entirely."""
     from accounts import access
 
-    return {"schemas": access.readable_managed(user)}
+    schemas = access.readable_managed(user)
+    if schemas or not user.is_active:
+        return {"schemas": schemas}
+    return {"schemas": [], "note": NO_DATABASES.format(role=user.role)}
+
+
+NO_DATABASES = ("Your role is {role}, but you have no database access yet, which is a separate setting. Do not ask "
+                "for a role change: ask an admin to open Users > Databases for your account (or call set_user_access).")
+
+
+def whoami(user) -> dict:
+    """The caller's role and databases as stored right now (not as the client's tool list remembers them)."""
+    from accounts import access
+
+    databases = access.effective_schemas(user)
+    out = {"email": user.email, "role": str(user.role), "databases": databases,
+           "can_approve_in": [d["name"] for d in databases if d["role"] in ("approver", "admin", "owner")],
+           "note": "If a tool your role allows is missing, reconnect this MCP server: clients cache the tool list."}
+    if not databases:
+        out["note"] = NO_DATABASES.format(role=user.role)
+    return out
 
 
 def list_tables(user, schema: str = "master") -> dict:
@@ -721,24 +742,32 @@ def reopen_duplicate(user, group_id: int) -> dict:
     return _dup(lambda d: d.reopen(d.get_group(group_id, user, "editor"), user))
 
 
+def _why_not(user, change: Change) -> str:
+    if change.kind == "config":
+        return f"their role is {user.role}; a role change needs an admin, one touching an admin needs the god admin"
+    names = ", ".join(sorted(service._databases(change))) or change.schema
+    return f"their role is {user.role} and they need approver access on: {names}"
+
+
 def _next_step(user, change: Change) -> str:
     if change.status == "rejected" and change.decided_by_id is None:
         if change.kind == "config":
             return "This configuration change is not valid. Read 'check.errors', fix the operations and call propose_config_change again."
         return "The gate blocked this change. Fix the problems in 'check' (use the suggestions) and call propose_change again."
     if change.status == "pending" and change.kind == "sql":
-        return (f"Raw SQL waits as change #{change.pk}. Tell the user an approver must approve it in the web app; "
-                "you cannot approve it, even when the user is an approver. It was dry-run only, the rules were not "
-                "checked, and it cannot be undone automatically.")
+        who = ("The user is allowed to approve it themselves, but only in the web app (Activity > Queue)"
+               if service.can_decide(user, change) else "An approver on this database must approve it in the web app")
+        return (f"Raw SQL waits as change #{change.pk}. {who}; you cannot approve it over MCP, and no role change would "
+                "alter that. It was dry-run only, the rules were not checked, and it cannot be undone automatically.")
     if change.status == "pending":
-        if user.can_approve and service.can_decide(user, change):   # approve_change is an approver-only tool
+        if service.can_decide(user, change):
             return (
                 "Show the user the 'diff' and any warnings, and ask them to confirm. Only after they say yes, "
                 f"call approve_change with change_id={change.pk}."
             )
         return (
-            f"This change needs an approver. Tell the user it is waiting as change #{change.pk}; "
-            "an approver can approve it in the web app."
+            f"This change needs an approver and the user cannot approve change #{change.pk} ({_why_not(user, change)}). "
+            "Tell them it is waiting for someone who can."
         )
     if change.status == "applied":
         return "Done. The change was applied."
@@ -907,7 +936,7 @@ def propose_sql(user, sql: str, reason: str, schema: str = "master", *, source: 
 
 def get_change(user, change_id: int) -> dict:
     change = Change.objects.select_related("requester", "decided_by").filter(pk=change_id).first()
-    if change is None:
+    if change is None or not service.can_see(user, change):
         raise ToolFailure(f"change #{change_id} does not exist")
     return _result(user, change)
 
@@ -1072,6 +1101,7 @@ def cancel_load(user, load_id: int) -> dict:
 
 
 IMPL = {
+    "whoami": whoami,
     "get_rules": get_rules,
     "get_rule_history": get_rule_history,
     "list_schemas": list_schemas,

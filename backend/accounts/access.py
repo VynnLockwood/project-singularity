@@ -13,7 +13,7 @@ from collections.abc import Iterable
 
 from schema import introspect
 
-from .models import GRANT_NONE, ROLE_RANK, Role, SchemaGrant
+from .models import ADMIN_ROLES, GRANT_NONE, ROLE_RANK, Role, SchemaGrant
 
 ALL = "*"
 NONE = GRANT_NONE
@@ -67,7 +67,7 @@ def _active(user) -> bool:
 
 
 def _is_admin(user) -> bool:
-    return getattr(user, "role", None) == Role.ADMIN
+    return getattr(user, "role", None) in ADMIN_ROLES
 
 
 def is_admin(user) -> bool:
@@ -86,7 +86,7 @@ def _effective(user, schema, grants: dict[str, str]) -> str | None:
     if not _active(user) or not isinstance(schema, str) or not schema or schema == ALL:
         return None
     if _is_admin(user):
-        return Role.ADMIN
+        return Role(user.role)
     cap = _rank(getattr(user, "role", None))
     granted = grants[schema] if schema in grants else grants.get(ALL)  # a specific grant (even "none") wins
     level = _rank(granted) if granted is not None and granted != NONE else None
@@ -117,6 +117,12 @@ def can(user, schema: str, level: str) -> bool:
     """
     _level_rank(level)
     return _meets(effective_role(user, schema), level)
+
+
+def level_checker(user):
+    """`check(schema, level) -> bool` with the grants read once, for filtering many items."""
+    grants = _grants(user) if _active(user) and not _is_admin(user) else {}
+    return lambda schema, level=Role.VIEWER: _meets(_effective(user, schema, grants), level)
 
 
 def readable_schemas(user) -> list[str]:

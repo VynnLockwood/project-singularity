@@ -3,7 +3,9 @@ auth:
   provider: google
   allowedDomains:
     - gmail.com          # invite-only: only accounts already in the DB can sign in
-  seedAdmins:              # become "approver" on first sign-in
+  # the one god admin: only they make or unmake admins, and nobody can change them (applied on migrate)
+  owner: nolanrobinson490@gmail.com
+  seedAdmins:              # become admin when no admin exists yet
     - nolanrobinson490@gmail.com
   defaultRole: viewer      # viewer | editor | approver
 

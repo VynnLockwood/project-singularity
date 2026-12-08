@@ -78,13 +78,13 @@ def list_backups(user, schema: str | None = None) -> list[dict]:
     A missing folder is an empty list.
     """
     from accounts import access
-    from accounts.models import Role
+    from accounts.models import ADMIN_ROLES, Role
 
     folder = Path(settings.BACKUP_DIR)
     if not folder.is_dir():
         return []
     found = [d for p in folder.iterdir() if (d := describe(p)) is not None and (schema is None or d["schema"] == schema)]
-    if not (user is not None and user.is_active and user.role == Role.ADMIN):
+    if not (user is not None and user.is_active and user.role in ADMIN_ROLES):
         allowed = {e["name"] for e in access.effective_schemas(user)          # existing databases only
                    if access.can(user, e["name"], Role.APPROVER)}
         found = [d for d in found if d["schema"] in allowed]

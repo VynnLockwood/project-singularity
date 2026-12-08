@@ -125,10 +125,6 @@ textarea.code { width: 100%; color: var(--text); }
 .stat-card p { margin: 2px 0; }
 
 /* ---- 3D universe ---- */
-.universe-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 16rem; gap: var(--space-4); }
-.universe { height: 34rem; border: 1px solid var(--line); border-radius: var(--radius-panel); overflow: hidden; background: var(--void); }
-.universe canvas { display: block; }
-.universe-list { list-style: none; padding: var(--space-2) var(--space-3); display: flex; flex-wrap: wrap; gap: 2px var(--space-2); background: var(--surface-1); border-radius: var(--radius-control); }
 .universe-panel { border: 1px solid var(--line); border-radius: var(--radius-panel); padding: var(--space-3) var(--space-4); background: var(--surface-1); }
 .universe-panel h3 { margin: 0 0 var(--space-2); }
 .universe-panel ul { padding-left: var(--space-4); }
@@ -313,9 +309,6 @@ textarea.code { width: 100%; color: var(--text); }
 .overview-table { width: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; padding: var(--space-2) var(--space-3); background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius-panel); color: var(--text); cursor: pointer; font: inherit; overflow: hidden; }
 .overview-table:hover { background: var(--surface-3); }
 .overview-table-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
-.segmented { display: inline-flex; border: 1px solid var(--line); border-radius: var(--radius-panel); overflow: hidden; }
-.segmented button { background: var(--surface-1); color: var(--text); border: 0; padding: 4px 14px; cursor: pointer; font: inherit; }
-.segmented button[aria-pressed="true"] { background: var(--surface-3); color: var(--text-bright); font-weight: 500; }
 .schema-2d { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
 .schema-2d:has(.universe-panel) { grid-template-columns: minmax(0, 1fr) 16rem; }
 .schema-fit svg { width: 100%; height: auto; }
@@ -330,3 +323,5 @@ textarea.code { width: 100%; color: var(--text); }
 .scripts .ready { font-weight: 600; margin: var(--space-2) 0; }
 .scripts details { margin: var(--space-2) 0; }
 .scripts details.warning { border-left: 3px solid var(--redshift); padding-left: var(--space-3); }
+.access-panel { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-2); min-width: 18rem; font-family: var(--font-text); }
+.access-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); font-size: var(--size-small); }

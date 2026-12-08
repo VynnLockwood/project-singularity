@@ -9,7 +9,7 @@ from django.db.models.functions import Lower, Trim
 from audit.models import record
 from config.siconfig import get_config
 
-from .models import GRANT_NONE, GRANT_ROLES, ROLE_RANK, Role, SchemaGrant, User
+from .models import ADMIN_ROLES, GRANT_NONE, GRANT_ROLES, ROLE_RANK, Role, SchemaGrant, User
 
 logger = logging.getLogger("accounts")
 
@@ -27,6 +27,11 @@ class NotAdmin(UserManagementDenied):
 
 
 RoleChangeDenied = UserManagementDenied  # older name, kept so existing imports and except clauses keep working
+
+# the roles a person can give; owner (god admin) comes only from the deploy config (auth.owner)
+ASSIGNABLE_ROLES = (Role.VIEWER, Role.EDITOR, Role.APPROVER, Role.ADMIN)
+OWNER_ONLY = "only the god admin can make, change or turn off an admin"
+OWNER_LOCKED = "the god admin cannot be changed or turned off"
 
 MAX_EMAIL = 254
 MAX_NAME = 150  # Django's first_name / last_name / username length
@@ -108,7 +113,7 @@ def _is_placeholder(email: str) -> bool:
 def _has_real_admin(seeds: list[str]) -> bool:
     """An active admin that counts for bootstrap. Unclaimed seed admins (listed in seedAdmins and never signed in)
     do not count, so a mistyped seed cannot block promoting the right person later."""
-    for user in User.objects.filter(role=Role.ADMIN, is_active=True).only("email", "last_login"):
+    for user in User.objects.filter(role__in=ADMIN_ROLES, is_active=True).only("email", "last_login"):
         if user.last_login is not None or (user.email or "").strip().lower() not in seeds:
             return True
     return False
@@ -145,15 +150,51 @@ def ensure_seed_admins(auth_cfg: dict) -> list[User]:
             record(user, "user.created", target=email, details={"role": Role.ADMIN.value, "seed": True})
         elif not user.is_active:
             inactive.append(email)
-        elif not has_admin and user.role != Role.ADMIN:
+        elif not has_admin and user.role not in ADMIN_ROLES:
             old = user.role
             user.role = Role.ADMIN
             user.save(update_fields=["role"])
             record(user, "user.role_changed", target=email, details={"from": old, "to": Role.ADMIN.value, "seed": True})
         users.append(user)
-    if not User.objects.filter(role=Role.ADMIN, is_active=True).exists():
+    ensure_owner(auth_cfg)
+    if not User.objects.filter(role__in=ADMIN_ROLES, is_active=True).exists():
         logger.warning("no active admin exists after seeding; inactive seed users: %s", ", ".join(inactive) or "none")
     return users
+
+
+def ensure_owner(auth_cfg: dict) -> User | None:
+    """Make `auth.owner` the one god admin (idempotent). A previous owner becomes an admin. A turned-off account
+    is switched back on: the deploy config is the only way to recover the top role."""
+    raw = auth_cfg.get("owner")
+    if not raw:
+        return None
+    try:
+        email = normalize_email(raw)
+    except UserManagementDenied:
+        logger.warning("auth.owner: %r is not an email; ignored", raw)
+        return None
+    if _is_placeholder(email):
+        return None
+    with transaction.atomic():
+        user = find_user_by_email(email)
+        if user is None:
+            user = User(username=_username_for(email), email=email, role=Role.VIEWER)
+            user.set_unusable_password()
+            user.save()
+        if user.role == Role.OWNER and user.is_active:
+            return user
+        for old in User.objects.filter(role=Role.OWNER).exclude(pk=user.pk):
+            old.role = Role.ADMIN
+            old.save(update_fields=["role"])
+            _close_sockets_on_commit(old)
+            record(old, "user.role_changed", target=old.email, details={"from": "owner", "to": "admin", "seed": True})
+        before = user.role
+        user.role, user.is_active = Role.OWNER, True
+        user.save(update_fields=["role", "is_active"])
+        SchemaGrant.objects.filter(user_id=user.pk).delete()
+        _close_sockets_on_commit(user)
+        record(user, "user.role_changed", target=user.email, details={"from": before, "to": "owner", "seed": True})
+    return user
 
 
 def _close_sockets_on_commit(target: User) -> None:
@@ -180,7 +221,7 @@ def _username_for(email: str) -> str:
 def _lock_for_change(target: User) -> list[User]:
     """Lock the active admins (pk order), then the target, always in that order so two admins acting on each
     other cannot deadlock. Refreshes the target's role and active flag and returns the locked active admins."""
-    admins = list(User.objects.select_for_update().filter(role=Role.ADMIN, is_active=True).order_by("pk"))
+    admins = list(User.objects.select_for_update().filter(role__in=ADMIN_ROLES, is_active=True).order_by("pk"))
     User.objects.select_for_update().filter(pk=target.pk).first()
     target.refresh_from_db(fields=["role", "is_active"])
     return admins
@@ -201,8 +242,10 @@ def create_user(actor: User, email, role, first_name: str = "", last_name: str =
     """
     _require_admin(actor)
     email = normalize_email(email)
-    if not isinstance(role, str) or role not in ROLE_RANK:
+    if not isinstance(role, str) or role not in ASSIGNABLE_ROLES:
         raise UserManagementDenied("unknown role")
+    if role == Role.ADMIN and not actor.is_owner:
+        raise NotAdmin(OWNER_ONLY)
     domains = get_config()["auth"].get("allowedDomains") or []
     if domains and email.rsplit("@", 1)[1] not in domains:
         raise UserManagementDenied("this email domain is not allowed: " + ", ".join(domains))
@@ -270,7 +313,7 @@ def user_access(target: User) -> dict:
     """
     from schema import introspect
 
-    if target.role == Role.ADMIN:
+    if target.role in ADMIN_ROLES:
         return {"grants": [], "cap": str(target.role)}
     grants = _stored_grants(target)
     if grants:
@@ -283,7 +326,7 @@ def user_access(target: User) -> dict:
 
 def access_summary(target: User) -> dict:
     """For the Users page: `all` (admin, or a `*` grant) and the specific grants as `{"name", "role"}`."""
-    if target.role == Role.ADMIN:
+    if target.role in ADMIN_ROLES:
         return {"all": True, "schemas": []}
     grants = _stored_grants(target)
     return {"all": any(g["schema"] == "*" for g in grants),
@@ -298,7 +341,7 @@ def _clean_grants(grants, email: str, cap) -> list[dict]:
     """
     from schema import introspect
 
-    if str(cap) == Role.ADMIN:
+    if str(cap) in ADMIN_ROLES:
         if grants == []:
             return []
         raise UserManagementDenied("admins reach every database; they need no grants")
@@ -374,7 +417,7 @@ def set_user_access(actor: User, target: User, grants: list[dict], *, via: str =
         if not any(a.pk == actor.pk for a in admins):  # the actor lost admin since the request began
             raise NotAdmin("only admins can manage users")
         cleaned = _clean_grants(grants, target.email, target.role)
-        if target.role != Role.ADMIN:  # [] for an admin is accepted and changes nothing
+        if target.role not in ADMIN_ROLES:  # [] for an admin is accepted and changes nothing
             _write_grants(actor, target, cleaned, via)
     return user_access(target)
 
@@ -387,9 +430,13 @@ def set_user_active(actor: User, target: User, active: bool) -> User:
     active = bool(active)
     with transaction.atomic():
         admins = _lock_for_change(target)
+        if target.role == Role.OWNER:
+            raise NotAdmin(OWNER_LOCKED)
+        if target.role == Role.ADMIN and not actor.is_owner:
+            raise NotAdmin(OWNER_ONLY)
         if target.is_active == active:
             return target
-        if not active and target.role == Role.ADMIN:
+        if not active and target.role in ADMIN_ROLES:
             _guard_last_admin(target, admins)
         target.is_active = active
         target.save(update_fields=["is_active"])
@@ -400,17 +447,21 @@ def set_user_active(actor: User, target: User, active: bool) -> User:
 
 
 def change_role(actor: User, target: User, new_role: str) -> User:
-    """Change someone's role. Admins only (so only an admin grants or removes admin), never your own role."""
+    """Change someone's role. Admins only; only the god admin makes or unmakes an admin; never your own role."""
     _require_admin(actor)
-    if not isinstance(new_role, str) or new_role not in ROLE_RANK:
+    if not isinstance(new_role, str) or new_role not in ASSIGNABLE_ROLES:
         raise UserManagementDenied("unknown role")
     if actor.pk == target.pk:
         raise UserManagementDenied("you cannot change your own role")
     with transaction.atomic():
         admins = _lock_for_change(target)
         old_role = target.role
+        if old_role == Role.OWNER:
+            raise NotAdmin(OWNER_LOCKED)
         if old_role == new_role:
             return target
+        if Role.ADMIN in (old_role, new_role) and not actor.is_owner:
+            raise NotAdmin(OWNER_ONLY)
         if old_role == Role.ADMIN and target.is_active:
             _guard_last_admin(target, admins)
         target.role = Role(new_role)
@@ -426,6 +477,10 @@ def change_role(actor: User, target: User, new_role: str) -> User:
             if cleared:
                 SchemaGrant.objects.filter(user_id=target.pk).delete()
                 details["access_cleared"] = cleared
+        elif old_role == Role.ADMIN:
+            # they reached every database a moment ago; leaving them with none makes the new role useless
+            SchemaGrant.objects.update_or_create(user=target, schema="*", defaults={"role": target.role})
+            details["access_star_granted"] = target.role.value
         record(actor, "user.role_changed", target=target.email, details=details)
     return target
 

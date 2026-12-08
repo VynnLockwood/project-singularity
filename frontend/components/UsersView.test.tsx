@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Me, User } from "@/lib/api";
 
-const me: Me = { id: 1, email: "admin@x.com", name: "Ada Admin", role: "admin", active: true };
+const me: Me = { id: 1, email: "admin@x.com", name: "Ada Admin", role: "owner", active: true };
 const people: User[] = [
   { id: 1, email: "admin@x.com", name: "Ada Admin", role: "admin", active: true, lastLoginAt: "2026-11-14T09:30:00Z" },
   { id: 2, email: "ed@x.com", name: "Ed Editor", role: "editor", active: true, lastLoginAt: null },
@@ -43,7 +43,7 @@ describe("UsersView", () => {
     fireEvent.change(screen.getByLabelText("Email"), { target: { value: "new@x.com" } });
     fireEvent.change(screen.getByLabelText("Role", { selector: "#add-user-role" }), { target: { value: "editor" } });
     fireEvent.click(screen.getByRole("button", { name: "Add user" }));
-    await waitFor(() => expect(createUser).toHaveBeenCalledWith({ email: "new@x.com", role: "editor" }));
+    await waitFor(() => expect(createUser).toHaveBeenCalledWith({ email: "new@x.com", role: "editor", access: [{ schema: "*", role: "editor" }] }));
     expect(await screen.findByText(/new@x.com can now sign in/)).toBeInTheDocument();
     expect(screen.getByLabelText("Email")).toHaveValue("");
 
@@ -124,7 +124,7 @@ describe("UsersView", () => {
     fireEvent.change(screen.getByLabelText("Email"), { target: { value: "n@x.com" } });
     fireEvent.change(screen.getByLabelText(/Name/), { target: { value: " Nia Ng " } });
     fireEvent.click(screen.getByRole("button", { name: "Add user" }));
-    await waitFor(() => expect(createUser).toHaveBeenCalledWith({ email: "n@x.com", role: "viewer", name: "Nia Ng" }));
+    await waitFor(() => expect(createUser).toHaveBeenCalledWith({ email: "n@x.com", role: "viewer", name: "Nia Ng", access: [{ schema: "*", role: "viewer" }] }));
   });
 
   it("titles the form Add user", async () => {
@@ -147,14 +147,16 @@ describe("UsersView", () => {
     expect(screen.getByRole("switch", { name: "boss@x.com can sign in" })).toBeEnabled();
   });
 
-  it("locks the last active admin even when it is someone else", async () => {
-    await setup([
-      { id: 1, email: "admin@x.com", name: "", role: "approver", active: true, lastLoginAt: null },
-      { id: 5, email: "only@x.com", name: "", role: "admin", active: true, lastLoginAt: null },
-    ]);
-    expect(screen.getByLabelText("Role of only@x.com")).toBeDisabled();
-    expect(screen.getByRole("switch", { name: "only@x.com can sign in" })).toBeDisabled();
-    expect(screen.getByLabelText("Role of only@x.com")).toHaveAccessibleDescription(/last active admin/i);
+  it("locks the god admin for everyone", async () => {
+    await setup([...people, { id: 5, email: "god@x.com", name: "", role: "owner", active: true, lastLoginAt: null }]);
+    expect(screen.getByLabelText("Role of god@x.com")).toBeDisabled();
+    expect(screen.getByRole("switch", { name: "god@x.com can sign in" })).toBeDisabled();
+    expect(screen.getByLabelText("Role of god@x.com")).toHaveAccessibleDescription(/god admin/i);
+  });
+
+  it("says when someone can reach no database", async () => {
+    await setup([{ id: 6, email: "lost@x.com", name: "", role: "approver", active: true, lastLoginAt: null, access: { all: false, schemas: [] } }]);
+    expect(screen.getByText("No databases")).toBeInTheDocument();
   });
 
   it("test_users_view_shows_server_errors", async () => {

@@ -49,10 +49,10 @@ def status(pk):
 
 @pytest.mark.parametrize("role", [Role.EDITOR, Role.VIEWER])
 def test_editor_and_viewer_tokens_cannot_approve_reject_revert(srv, role):
-    pk = data_change(srv)
+    pk = tools.propose_change(srv["users"][Role.APPROVER], [create_table("widget")])["id"]   # someone else's
     for tool in ("approve_change", "reject_change", "revert_change"):
         res = call(srv, role, tool, {"change_id": pk})
-        assert res.is_error and "not available for your role" in res.content[0].text, tool
+        assert res.is_error, tool   # editors see approve/reject (their own data changes) but not this one
     assert status(pk) == "pending"
 
 

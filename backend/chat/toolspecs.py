@@ -21,6 +21,7 @@ NOT_IN_CHAT = {"approve_change", "reject_change", "revert_change", "match_data",
 
 SPECS = {
     "get_rules": ("The team's database design rules. Read these before designing tables.", {}, []),
+    "whoami": ("Your role and the databases you can reach, as stored right now. Call it before telling the user they lack a role or access.", {}, []),
     "list_schemas": ("The databases (a 'database' is a Postgres schema) with table counts and comments. master is the default.", {}, []),
     "list_tables": ("Tables, views and enum types in one database (schema, default master); tables carry comments and row estimates.", {**SCHEMA}, []),
     "describe_table": ("Columns, types, constraints and indexes of one table.",

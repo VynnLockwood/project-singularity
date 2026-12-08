@@ -97,7 +97,7 @@ def test_each_role_sees_only_its_tools(server):
     # the lines that matter, spelled out: reading for all, proposing from editor up, deciding for approvers only
     assert {"query", "list_tables", "get_rules"} <= set(viewer)
     assert "propose_change" not in viewer and "propose_change" in editor
-    assert not {"approve_change", "reject_change", "list_pending", "list_users"} & set(editor)
+    assert "list_users" not in editor and {"approve_change", "reject_change", "list_pending"} <= set(editor)
     assert {"approve_change", "reject_change", "list_pending", "list_users"} <= set(approver)
     assert set(viewer) < set(editor) < set(approver)
 
@@ -142,9 +142,9 @@ def test_full_flow_ai_proposes_user_confirms_then_applies(server):
     assert ch["status"] == "pending" and ch["kind"] == "schema" and ch["source"] == "mcp"
     assert "needs an approver" in ch["next"] and ch["diff"][0].startswith("+ create table customer")
 
-    # 2. the editor's AI cannot even reach the decision tools, let alone approve
+    # 2. the editor's AI cannot approve a schema change
     res = with_client(url, tk[Role.EDITOR], lambda c: c.call_tool("approve_change", {"change_id": ch["id"]}))
-    assert res.is_error and "not available for your role" in res.content[0].text
+    assert res.is_error and "cannot approve" in res.content[0].text
 
     # 3. the approver's AI sees it in the queue and, after the user confirms, approves
     pending = payload(with_client(url, tk[Role.APPROVER], lambda c: c.call_tool("list_pending", {})))
@@ -158,12 +158,11 @@ def test_full_flow_ai_proposes_user_confirms_then_applies(server):
     d = payload(with_client(url, tk[Role.VIEWER], lambda c: c.call_tool("describe_table", {"table": "customer"})))
     assert d["columns"][0]["name"] == "customer_id"
 
-    # 5. an editor inserts data; the change still asks its requester to confirm, but only the
-    #    approver's client can apply it (self-approval is a web-app thing, see test_changes.py)
+    # 5. an editor inserts data and, once the user confirms, applies their own data change (as in the web app)
     ins = payload(with_client(url, tk[Role.EDITOR], lambda c: c.call_tool("propose_change", {"operations": [
         {"op": "insert_rows", "table": "customer", "rows": [{"customer_code": "C1", "name": "Acme"}]}]})))
-    assert "needs an approver" in ins["next"]
-    assert payload(with_client(url, tk[Role.APPROVER], lambda c: c.call_tool(
+    assert "call approve_change" in ins["next"]
+    assert payload(with_client(url, tk[Role.EDITOR], lambda c: c.call_tool(
         "approve_change", {"change_id": ins["id"]})))["status"] == "applied"
     q = payload(with_client(url, tk[Role.VIEWER], lambda c: c.call_tool(
         "query", {"sql": 'SELECT customer_code, created_by FROM customer'})))

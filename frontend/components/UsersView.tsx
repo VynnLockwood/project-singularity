@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { ApiError, ROLES, createUser, listUsers, updateUser, type Me, type Role, type User } from "@/lib/api";
+import { ApiError, ROLES, createUser, listUsers, roleName, updateUser, type Me, type Role, type User } from "@/lib/api";
+import { AccessPanel } from "@/components/AccessPanel";
 import { Button, Panel, Skeleton } from "@/components/ui";
 
 /** A light check only: the server validates the address and the allowed domains. */
@@ -21,9 +22,20 @@ function refusal(e: unknown): string {
   return /last active admin/i.test(m) ? `${m} Make someone else an admin first.` : m;
 }
 
+/** The roles this person may give: owner comes from the server config only, admin only from the owner. */
+const givable = (me: Me) => ROLES.filter((r) => r !== "owner" && (r !== "admin" || me.role === "owner"));
+
+function reach(u: User): string {
+  if (u.role === "admin" || u.role === "owner") return "All databases";
+  const open = (u.access?.schemas ?? []).filter((s) => s.role !== "none");
+  if (u.access?.all) return "All databases";
+  return open.length ? open.map((s) => s.name).join(", ") : "No databases";
+}
+
 const lastSignIn = (at: string | null) => (at ? new Date(at).toLocaleString() : "Never");
 
-function AddUser({ onAdded }: { onAdded: () => void }) {
+function AddUser({ me, onAdded }: { me: Me; onAdded: () => void }) {
+  const [all, setAll] = useState(true);
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [role, setRole] = useState<Role>("viewer");
@@ -39,7 +51,8 @@ function AddUser({ onAdded }: { onAdded: () => void }) {
     setBusy(true);
     try {
       const who = name.trim();
-      const added = await createUser({ email: address, role, ...(who ? { name: who } : {}) });
+      const access = all && role !== "admin" && role !== "owner" ? [{ schema: "*", role: role as "viewer" | "editor" | "approver" }] : undefined;
+      const added = await createUser({ email: address, role, ...(who ? { name: who } : {}), ...(access ? { access } : {}) });
       setDone(`${added.email} can now sign in as ${added.role}.`);
       setEmail(""); setName(""); setRole("viewer");
       onAdded();
@@ -61,7 +74,13 @@ function AddUser({ onAdded }: { onAdded: () => void }) {
           </label>
           <label>Role
             <select id="add-user-role" value={role} onChange={(e) => setRole(e.target.value as Role)}>
-              {ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
+              {givable(me).map((r) => <option key={r} value={r}>{r}</option>)}
+            </select>
+          </label>
+          <label>Databases
+            <select value={all ? "all" : "none"} onChange={(e) => setAll(e.target.value === "all")}>
+              <option value="all">all databases</option>
+              <option value="none">none yet</option>
             </select>
           </label>
           <Button type="submit" variant="primary" icon="plus" disabled={busy}>Add user</Button>
@@ -83,6 +102,7 @@ export function UsersView({ me }: { me: Me }) {
   /** Roles picked but not saved yet, by user id: a stray arrow key in a select must not change anyone's access. */
   const [staged, setStaged] = useState<Record<number, Role>>({});
   const [confirming, setConfirming] = useState<number | null>(null);
+  const [editing, setEditing] = useState<number | null>(null);
 
   const load = useCallback(() => listUsers().then((u) => { setUsers(u); setLoadError(""); })
     .catch((e) => setLoadError(["Could not load people.", sentence(e, ""), "Reload the page to try again."].filter(Boolean).join(" "))), []);
@@ -109,10 +129,10 @@ export function UsersView({ me }: { me: Me }) {
     change(u, { role });
   };
 
-  const activeAdmins = (users ?? []).filter((u) => u.role === "admin" && u.active).length;
   const reason = (u: User): string => {
+    if (u.role === "owner") return "The god admin. Nobody can change this account.";
     if (u.id === me.id) return "This is you. Another admin can change your role or access.";
-    if (u.role === "admin" && u.active && activeAdmins <= 1) return "The last active admin. Make someone else an admin first.";
+    if (u.role === "admin" && me.role !== "owner") return "Only the god admin can change an admin.";
     return "";
   };
 
@@ -123,7 +143,7 @@ export function UsersView({ me }: { me: Me }) {
         Only the people listed here can sign in. Their role decides what they can do in this app and over MCP;
         a change applies on their next request.
       </p>
-      <AddUser onAdded={load} />
+      <AddUser me={me} onAdded={load} />
 
       {loadError && <p className="problems" role="alert">{loadError}</p>}
       {!users && !loadError && <Skeleton rows={4} />}
@@ -131,10 +151,10 @@ export function UsersView({ me }: { me: Me }) {
         <div className="schema-scroll users-table">
           <table aria-label="People">
             <thead>
-              <tr><th scope="col">Email</th><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Access</th><th scope="col">Last sign-in</th></tr>
+              <tr><th scope="col">Email</th><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Databases</th><th scope="col">Sign-in</th><th scope="col">Last sign-in</th></tr>
             </thead>
             <tbody>
-              {users.length === 0 && <tr><td colSpan={5}>Nobody yet. Add someone above.</td></tr>}
+              {users.length === 0 && <tr><td colSpan={6}>Nobody yet. Add someone above.</td></tr>}
               {users.map((u) => {
                 const why = reason(u);
                 const whyId = why ? `user-${u.id}-why` : undefined;
@@ -160,7 +180,7 @@ export function UsersView({ me }: { me: Me }) {
                             setConfirming(null);
                             setStaged((s) => { const n = { ...s }; if (role === u.role) delete n[u.id]; else n[u.id] = role; return n; });
                           }}>
-                          {ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
+                          {(locked ? [u.role] : givable(me)).map((r) => <option key={r} value={r}>{roleName(r)}</option>)}
                         </select>
                         {!locked && (
                           <Button size="sm" aria-label={`Save role of ${u.email}`} disabled={shown === u.role}
@@ -176,6 +196,13 @@ export function UsersView({ me }: { me: Me }) {
                           <Button size="sm" variant="ghost" onClick={() => { setConfirming(null); focusRole(u.id); }}>Cancel</Button>
                         </div>
                       )}
+                    </td>
+                    <td>
+                      <span className={reach(u) === "No databases" ? "users-error" : "small"}>{reach(u)}</span>
+                      {u.role !== "admin" && u.role !== "owner" && u.id !== me.id && editing !== u.id && (
+                        <Button size="sm" variant="ghost" aria-label={`Edit databases of ${u.email}`} onClick={() => setEditing(u.id)}>Edit</Button>
+                      )}
+                      {editing === u.id && <AccessPanel user={u} onClose={() => setEditing(null)} onSaved={load} />}
                     </td>
                     <td>
                       <label className="users-switch">

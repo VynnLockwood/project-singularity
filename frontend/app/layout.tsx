@@ -10,7 +10,6 @@ import "./base.css";
 import "./shell.css";
 import "./ui.css";
 import "./legacy.css";
-import { Cosmos } from "@/components/Cosmos";
 
 export const metadata: Metadata = {
   title: "Singularity",
@@ -27,7 +26,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en">
       <body>
-        <Cosmos />
+        <div className="cosmos" aria-hidden="true" />
         {children}
       </body>
     </html>
