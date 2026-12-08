@@ -1,36 +1,43 @@
 /* Every colour, type, space and motion value of the app. Nothing outside this file holds a hex colour.
-   The palette is read off the accretion disk: warm void, orange disk, blue-white for light coming
-   towards you (applied), deep red for light falling away (rejected, failed). */
+   The palette is space hardware: black hull, white type, ice blue for links, signal green for applied,
+   salmon for rejected and failed. The only warm colour is the black hole in the background. */
 :root {
   /* surfaces, darkest first */
-  --void: #050201;
-  --surface-1: #0d0603;
-  --surface-2: #160a05;
-  --surface-3: #22110a;
-  --line: #2a150a;
-  --line-strong: #5a2c12;
+  --void: #05070a;
+  --surface-1: #0a0d14;
+  --surface-2: #11161f;
+  --surface-3: #1b212a;
+  --line: #1f2632;
+  --line-strong: #3a4657;
 
   /* text */
-  --text: #fbe9d0;
-  --text-bright: #ffe2b0;
-  --text-dim: #b8926b;
-  --text-faint: #9a7858;
+  --text: #f2f5f8;
+  --text-bright: #ffffff;
+  --text-dim: #9ba5b3;
+  --text-faint: #8691a1;
 
   /* the disk */
-  --disk: #ff9d2e;
-  --disk-hot: #ffd479;
-  --disk-tint: #3a2408;
-  --on-disk: #2a1203;
+  --disk: #f2f5f8;
+  --disk-hot: #8fd3ff;
+  --disk-tint: #1b212a;
+  --on-disk: #05070a;
 
   /* status */
-  --blueshift: #9fd0ff;
-  --blueshift-tint: #0b1a26;
-  --redshift: #ff7a5c;
-  --redshift-tint: #2a0d08;
+  --blueshift: #7cf2b0;
+  --blueshift-tint: #10301f;
+  --redshift: #ffb1a3;
+  --redshift-tint: #35170f;
+
+  /* glass over the sky */
+  --glass: color-mix(in srgb, var(--surface-1) 76%, transparent);
+  --glass-rail: color-mix(in srgb, var(--void) 60%, transparent);
+  --line-glass: color-mix(in srgb, var(--disk-hot) 18%, transparent);
+  --scrim-top: 35%;
+  --scrim-bottom: 45%;
 
   /* type */
-  --font-title: "Chakra Petch", "IBM Plex Sans Thai", system-ui, sans-serif;
-  --font-text: "IBM Plex Sans", "IBM Plex Sans Thai", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-title: "Barlow Condensed", "IBM Plex Sans Thai", system-ui, sans-serif;
+  --font-text: "Barlow", "IBM Plex Sans Thai", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-code: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
   --size-title-1: 28px;
   --size-title-2: 20px;
@@ -48,8 +55,8 @@
   --space-6: 32px;
 
   /* shape and motion */
-  --radius-control: 6px;
-  --radius-panel: 10px;
+  --radius-control: 2px;
+  --radius-panel: 4px;
   --dur-fast: 120ms;
   --dur-base: 200ms;
 

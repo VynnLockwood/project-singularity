@@ -19,7 +19,7 @@ h2 { font-size: var(--size-title-2); }
 h3 { font-size: var(--size-title-3); }
 p { margin: 0 0 var(--space-2); }
 strong { font-weight: 500; color: var(--text-bright); }
-a { color: var(--disk); text-underline-offset: 3px; }
+a { color: var(--disk-hot); text-underline-offset: 3px; }
 code, pre, kbd { font-family: var(--font-code); font-size: var(--size-code); }
 hr { border: 0; border-top: 1px solid var(--line); margin: var(--space-4) 0; }
 
