@@ -8,10 +8,11 @@ interface Props {
   loading?: boolean;
 }
 
-/** The sign-in screen. The black hole behind it is drawn by the root layout, here at full strength. */
+/** The sign-in screen. The black hole at full brightness on one side, the way in on the other. */
 export function Home({ locale, loginUrl, loading }: Props) {
   return (
     <main className="signin">
+      <div className="signin-sky" role="img" aria-label="A black hole with a glowing accretion disk" />
       <div className="signin-card">
         <span className="shell-brand-mark signin-mark" aria-hidden="true" />
         <h1 className="signin-title">{t(locale, "appName")}</h1>

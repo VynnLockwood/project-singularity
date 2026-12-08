@@ -56,6 +56,16 @@ describe("AppShell navigation and review", () => {
   }
   const nav = () => within(screen.getByRole("navigation", { name: "Main" }));
 
+  it("gives Chat a review column and header tiles, and viewers no connect card", async () => {
+    await mount("approver");
+    expect(screen.getByText("Needs review")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Create a link" })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "0 changes waiting" })).toBeInTheDocument();
+    cleanup();
+    await mount("viewer");
+    expect(screen.queryByRole("button", { name: "Create a link" })).toBeNull();
+  });
+
   beforeEach(() => { history.replaceState(null, "", "/"); });
   afterEach(() => { vi.unstubAllGlobals(); vi.doUnmock("@/lib/events"); vi.resetModules(); });
 

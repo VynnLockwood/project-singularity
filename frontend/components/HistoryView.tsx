@@ -150,6 +150,16 @@ export function HistoryView({ me, live, busy }: Props) {
         </EmptyState>
       )}
       {state === "ready" && visible.length > 0 && (
+        <ol className="timeline" aria-label="Latest changes">
+          {visible.slice(0, 3).map((c) => (
+            <li key={c.id} data-status={c.status}>
+              <strong>Change {c.id}</strong>
+              <span className="muted">{statusMeta(c.status).label} · {ago(c.createdAt)}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+      {state === "ready" && visible.length > 0 && (
         <ul className="history-list">
           {visible.map((c) => {
             const expanded = open === c.id;

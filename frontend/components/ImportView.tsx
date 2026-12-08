@@ -402,7 +402,7 @@ function SheetPanel({ sheet, run, target, existing, cells, editable, skipped, on
   const maybe: MaybeRow[] = [...listed, ...skipped.filter((r) => !known.has(r)).map((row) => ({ row, id: 0, score: 0, existing: "" }))]
     .sort((a, b) => a.row - b.row);
   return (
-    <Panel title={<>{sheet} → <code>{target}</code></>}>
+    <Panel title={<><span className="ident">{sheet}</span> → <code>{target}</code></>}>
       {reasons[sheet] && <p className="imp-reason">{reasons[sheet]}</p>}
       <table className="imp-map">
         <thead><tr><th scope="col">Source column</th><th scope="col">Goes to</th><th scope="col">Why</th></tr></thead>
