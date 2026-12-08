@@ -41,3 +41,8 @@ it("leaves names and emails inside chrome as written", () => {
   const plain = sheets().filter((r) => r.includes("text-transform: none")).map((r) => r.split("{")[0]).join(",");
   for (const s of [".ident", "code", ".shell-me", ".shell-role"]) expect(plain).toContain(s);
 });
+it("pill tabs are not overridden by an earlier sheet order", () => {
+  const last = sheets().filter((r) => r.split("{")[0].includes(".db-tabs .tab,")).pop();
+  expect(last).toContain("999px");
+  expect(css("legacy.css")).toContain(".db-tabs .tab,");
+});
