@@ -66,19 +66,19 @@ def script_databases(script: Script) -> set[str] | None:
 def _approver_dbs(user) -> list[str]:
     """The existing databases where `user` is approver (admins: all of them)."""
     from accounts import access
-    from accounts.models import Role
+    from accounts.models import ADMIN_ROLES, Role
 
-    return [e["name"] for e in access.effective_schemas(user) if e["role"] in (Role.APPROVER, Role.ADMIN)]
+    return [e["name"] for e in access.effective_schemas(user) if e["role"] in (Role.APPROVER, *ADMIN_ROLES)]
 
 
 def report_for(user, script: Script, report: dict | None = None) -> dict | None:
     """The report as `user` may see it. Someone else's report loses `detected_schema` (the database the file
     names) unless it is an existing database where the viewer is approver: a hidden one and one that does not
     exist read the same (null). Owners and admins see it as stored."""
-    from accounts.models import Role
+    from accounts.models import ADMIN_ROLES, Role
 
     report = script.report if report is None else report
-    if not isinstance(report, dict) or script.owner_id == user.pk or (user.is_active and user.role == Role.ADMIN):
+    if not isinstance(report, dict) or script.owner_id == user.pk or (user.is_active and user.role in ADMIN_ROLES):
         return report
     if "detected_schema" not in report:
         return report
@@ -121,10 +121,10 @@ def visible(user):
     Filtered in the query, like `hidden_from` and `check_reach` decide one script."""
     from django.db.models import Q
 
-    from accounts.models import Role
+    from accounts.models import ADMIN_ROLES, Role
 
     qs = Script.objects.exclude(kind="import")
-    if user.is_active and user.role == Role.ADMIN:
+    if user.is_active and user.role in ADMIN_ROLES:
         return qs
     if not user.can_approve:
         return qs.filter(owner=user)

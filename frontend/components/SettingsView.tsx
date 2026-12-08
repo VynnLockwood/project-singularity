@@ -8,7 +8,6 @@ import {
 import { atLeast } from "@/lib/nav";
 import { Button } from "@/components/ui";
 import { ChatModelSettings } from "@/components/ChatModelSettings";
-import { INTENSITY_EVENT, LEVELS, readIntensity, writeIntensity, type Intensity } from "@/lib/cosmos";
 
 type Section = "quality" | "rules" | "team";
 const fail = (e: unknown) => (e instanceof ApiError ? e.message : "Something went wrong.");
@@ -18,14 +17,6 @@ export function QualitySettings({ canEdit }: { canEdit: boolean }) {
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [msg, setMsg] = useState("");
   const [error, setError] = useState("");
-  const [intensity, setIntensity] = useState<Intensity>("steady");
-  const [reduce, setReduce] = useState(false);
-
-  useEffect(() => {
-    setIntensity(readIntensity());
-    if (typeof matchMedia !== "undefined") setReduce(matchMedia("(prefers-reduced-motion: reduce)").matches);
-  }, []);
-
   const load = useCallback(() => getSettings().then((p) => { setData(p); setDraft({}); }).catch((e) => setError(fail(e))), []);
   useEffect(() => { load(); }, [load]);
 
@@ -110,24 +101,6 @@ export function QualitySettings({ canEdit }: { canEdit: boolean }) {
       )}
       {canEdit && <button className="button" disabled={dirty.length === 0} onClick={save}>Save changes</button>}
       {!canEdit && <p className="muted small">Only approvers can change these.</p>}
-      <ul className="settings-list" aria-label="Appearance">
-        <li>
-          <div>
-            <strong>Background animation</strong>
-            <p className="muted small">How heavy the star field behind the app is, in five steps from still to supernova. Your own browser remembers it; {reduce ? "your system asks for reduced motion, so this stays on still." : "still draws one frame and nothing else moves."}</p>
-          </div>
-          <div className="setting-input">
-            <select aria-label="Background animation" value={reduce ? "still" : intensity} disabled={reduce}
-              onChange={(e) => {
-                const v = e.target.value as Intensity;
-                setIntensity(v); writeIntensity(v); dispatchEvent(new Event(INTENSITY_EVENT));
-              }}>
-              {(Object.keys(LEVELS) as Intensity[]).map((o) => <option key={o}>{o}</option>)}
-            </select>
-            <span className="muted small">default steady</span>
-          </div>
-        </li>
-      </ul>
     </div>
   );
 }
@@ -208,7 +181,7 @@ export function RulesPanel({ canEdit }: { canEdit: boolean }) {
 
 /** Admins manage people on the Users page. The list of people is admin-only on the server, so others get the who-to-ask. */
 export function TeamPanel({ me, onOpenUsers }: { me: Me; onOpenUsers?: () => void }) {
-  if (me.role === "admin") {
+  if (atLeast(me.role, "admin")) {
     return (
       <div>
         <p className="muted small">Add people, change their role or turn their access off on the Users page. Only the people listed there can sign in.</p>

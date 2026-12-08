@@ -12,7 +12,7 @@ export function changesRoles(change: Change): boolean {
  */
 export function canDecide(me: Me, change: Change): boolean {
   if (change.status !== "pending") return false;
-  if (changesRoles(change)) return me.role === "admin";
+  if (changesRoles(change)) return me.role === "admin" || me.role === "owner"; // the server also keeps admin changes for the god admin
   if (atLeast(me.role, "approver")) return true;
   return me.role === "editor" && change.kind === "data" && change.requester === me.email;
 }

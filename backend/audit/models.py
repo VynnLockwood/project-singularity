@@ -102,9 +102,9 @@ def _sees(viewer):
     """A predicate: may `viewer` see an entry about these databases? Approver on every one of them; an entry
     about none is shown as today; one whose database cannot be told only to admins."""
     from accounts import access
-    from accounts.models import Role
+    from accounts.models import ADMIN_ROLES, Role
 
-    if getattr(viewer, "is_active", False) and getattr(viewer, "role", None) == Role.ADMIN:
+    if getattr(viewer, "is_active", False) and getattr(viewer, "role", None) in ADMIN_ROLES:
         return lambda dbs: True
     memo: dict[str, bool] = {}
 

@@ -123,14 +123,82 @@ def _changes_roles(change: Change) -> bool:
     return change.kind == "config" and (_has_role_op(change.operations) or _has_role_op(change.original_operations))
 
 
-def can_decide(user, change: Change) -> bool:
+def _needs_owner(ops) -> bool:
+    """A role change that makes or unmakes an admin is the god admin's alone."""
+    from accounts import services as accounts
+
+    for o in ops if isinstance(ops, list) else []:
+        if not (isinstance(o, dict) and o.get("op") == "set_user_role"):
+            continue
+        if o.get("role") in ("admin", "owner"):
+            return True
+        target = accounts.find_user_by_email(str(o.get("email", "")).strip().lower())
+        if target is not None and target.role in ("admin", "owner"):
+            return True
+    return False
+
+
+def _databases(change: Change) -> set[str]:
+    """The existing databases a (non-config) change acts on; empty for a change that only creates one."""
+    from accounts import access
+
+    return access.affected_existing(change.operations or change.original_operations, change.schema)
+
+
+def can_see(user, change: Change, check=None) -> bool:
+    """Config changes have no database; any other change is visible to someone who reads one it touches."""
+    from accounts import access
+
+    if change.kind == "config" or user.pk == change.requester_id:
+        return True
+    check = check or access.level_checker(user)
+    names = access.affected_schemas(change.operations or change.original_operations, change.schema)
+    return any(check(n) for n in names)
+
+
+def can_decide(user, change: Change, check=None) -> bool:
+    from accounts import access
+
     if _changes_roles(change):
-        # who may do what is a person's decision: only an admin grants, changes or removes a role
+        # who may do what is a person's decision: only an admin grants a role, only the god admin touches admins
+        if _needs_owner(change.operations):
+            return user.is_active and user.is_owner
         return user.is_active and user.can_admin
-    if change.source == "script" or change.kind in ("schema", "config", "sql"):
-        # structure, rules, settings, roles, raw SQL and every script load: approvers only
+    if change.kind == "config":
         return user.can_approve
-    return user.can_approve or (user.can_edit and user.pk == change.requester_id)
+    check = check or access.level_checker(user)
+    names = _databases(change)
+    if user.can_approve and all(check(n, "approver") for n in names):
+        return True
+    if change.source == "script" or change.kind in ("schema", "sql"):
+        return False
+    return user.can_edit and user.pk == change.requester_id and all(check(n, "editor") for n in names)
+
+
+def _require_propose(user, raw_ops, schema) -> None:
+    """Editor on every database the operations touch; a new database needs a global approver."""
+    from accounts import access
+
+    if not isinstance(raw_ops, list):
+        return
+    if access.created_names(raw_ops) and any(o.get("op") == "create_schema" for o in raw_ops if isinstance(o, dict)) \
+            and not user.can_approve:
+        raise ChangeError("forbidden", "creating a database needs the approver role")
+    default = schema if isinstance(schema, str) else "master"
+    for name in sorted(access.affected_existing(raw_ops, default)):
+        try:
+            access.require(user, name, "editor")
+        except introspect.UnknownSchema:
+            raise ChangeError("invalid", f"schema {name!r} does not exist or is not managed by Singularity") from None
+        except access.AccessDenied as exc:
+            raise ChangeError("forbidden", str(exc)) from None
+
+
+def _get_visible(user, change_id: int) -> Change:
+    change = Change.objects.select_related("requester", "decided_by").filter(pk=change_id).first()
+    if change is None or not can_see(user, change):
+        raise ChangeError("not_found", f"change #{change_id} does not exist")
+    return change
 
 
 def _apply_check(change: Change, res, *, ops_for_tables) -> None:
@@ -151,10 +219,15 @@ def _dry_run_actor(user, ops=None):
     person who decides re-checks later. Role ops prefer an admin who is not one of the people being changed."""
     from accounts.models import ROLE_RANK, Role, User
 
+    if _has_role_op(ops) and _needs_owner(ops) and not user.is_owner:
+        owner = User.objects.filter(role=Role.OWNER, is_active=True).first()
+        if owner is None:
+            raise ChangeError("invalid", "there is no god admin to review a change to an admin")
+        return owner
     if _has_role_op(ops):
         if user.is_active and user.can_admin:
             return user
-        admins = User.objects.filter(role=Role.ADMIN, is_active=True).order_by("pk")
+        admins = User.objects.filter(role__in=[Role.ADMIN, Role.OWNER], is_active=True).order_by("pk")
         targets = {str(o.get("email", "")).strip().lower() for o in ops if isinstance(o, dict) and o.get("op") == "set_user_role"}
         admin = next((a for a in admins if a.email.lower() not in targets), None) or admins.first()
         if admin is None:
@@ -212,6 +285,7 @@ def propose(user, raw_ops, *, source: str, prompt: str = "", conversation_id: in
         return propose_config(user, raw_ops, source=source, prompt=prompt, conversation_id=conversation_id, reverts=reverts)
     if not user.can_edit:
         raise ChangeError("forbidden", "your role cannot propose changes")
+    _require_propose(user, raw_ops, schema)
     _view_reach(user, raw_ops, schema if isinstance(schema, str) else "master")
     limits = get_config()["limits"]
     if _is_database(raw_ops):
@@ -340,6 +414,8 @@ def approve(user, change_id: int) -> Change:
     cfg = get_config()
     with transaction.atomic():
         change = _get_for_update(change_id)
+        if not can_see(user, change):
+            raise ChangeError("not_found", f"change #{change_id} does not exist")
         if change.status != Change.Status.PENDING:
             raise ChangeError("bad_state", f"change #{change.pk} is {change.status}, not pending")
         if not can_decide(user, change):
@@ -493,10 +569,26 @@ def _recheck_sql(change: Change, user) -> Change:
     return change
 
 
+def _follow_grants(change: Change) -> None:
+    """Grants move with a renamed database, go with a dropped one, and a new one is its proposer's to approve."""
+    from accounts.models import GRANT_ROLES, SchemaGrant
+
+    for o in change.operations:
+        if o.get("op") == "create_schema" and change.requester.role in GRANT_ROLES:
+            SchemaGrant.objects.update_or_create(user=change.requester, schema=o["name"],
+                                                 defaults={"role": change.requester.role})
+        elif o.get("op") == "drop_schema":
+            SchemaGrant.objects.filter(schema=o["schema"]).delete()
+        elif o.get("op") == "rename_schema":
+            SchemaGrant.objects.filter(schema=o["new_name"]).delete()
+            SchemaGrant.objects.filter(schema=o["schema"]).update(schema=o["new_name"])
+
+
 def _follow_renames(change: Change) -> None:
     """After an applied rename_schema, duplicate groups of that schema follow the new name (search reindexes itself)."""
     if change.kind != "schema":
         return
+    _follow_grants(change)
     from duplicates.models import DuplicateGroup
     from duplicates.service import group_key
     for o in change.operations:
@@ -538,13 +630,12 @@ def _fail(change: Change, user, message: str) -> Change:
 def reject(user, change_id: int, note: str = "") -> Change:
     with transaction.atomic():
         change = _get_for_update(change_id)
+        if not can_see(user, change):
+            raise ChangeError("not_found", f"change #{change_id} does not exist")
         if change.status not in (Change.Status.PENDING, Change.Status.STALE):
             raise ChangeError("bad_state", f"change #{change.pk} is {change.status}")
-        if _changes_roles(change):
-            allowed = can_decide(user, change)  # declining a role change is an admin's decision too
-        else:
-            allowed = user.can_approve or (user.can_edit and user.pk == change.requester_id)
-        if not allowed:
+        withdraws = user.can_edit and user.pk == change.requester_id and not _changes_roles(change)
+        if not (withdraws or can_decide(user, change)):
             raise ChangeError("forbidden", "you cannot reject this change")
         change.status = Change.Status.REJECTED
         change.decided_by, change.decided_at = user, timezone.now()
@@ -560,7 +651,9 @@ def recheck(user, change_id: int) -> Change:
         change = _get_for_update(change_id)
         if change.status not in (Change.Status.STALE, Change.Status.PENDING, Change.Status.REJECTED):
             raise ChangeError("bad_state", f"change #{change.pk} is {change.status}")
-        if not (user.can_approve or user.pk == change.requester_id):
+        if not can_see(user, change):
+            raise ChangeError("not_found", f"change #{change_id} does not exist")
+        if not (user.pk == change.requester_id or can_decide(user, change)):
             raise ChangeError("forbidden", "only the requester or an approver can re-check")
         if change.status == Change.Status.REJECTED and change.decided_by_id is not None:
             raise ChangeError("bad_state", "a change declined by a person cannot be re-checked; propose it again")
@@ -595,13 +688,21 @@ def recheck(user, change_id: int) -> Change:
         return change
 
 
+def access_checker(user):
+    from accounts import access
+
+    return access.level_checker(user)
+
+
 def revert(user, change_id: int) -> Change:
     """Undo an applied change by applying its stored reverse operations (approvers only; admins for role changes)."""
     if not user.can_approve:
         raise ChangeError("forbidden", "only approvers can revert changes")
-    orig = Change.objects.filter(pk=change_id).first()
-    if orig is None:
-        raise ChangeError("not_found", f"change #{change_id} does not exist")
+    orig = _get_visible(user, change_id)
+    if orig.kind != "config":
+        check_ = access_checker(user)
+        if not all(check_(n, "approver") for n in _databases(orig)):
+            raise ChangeError("forbidden", "you need the approver role on this database to revert it")
     if orig.status != Change.Status.APPLIED:
         raise ChangeError("bad_state", f"change #{orig.pk} is {orig.status}, only applied changes can be reverted")
     if orig.reverse_operations is None:
@@ -642,18 +743,24 @@ def list_changes(user, *, status: str | None = None, kind: str | None = None, sc
         qs = qs.filter(kind=kind)
     if mine:
         qs = qs.filter(requester=user)
-    rows = list(qs[: limit + 1])
+    check_ = access_checker(user)
+    rows = []
+    for change in qs.iterator(chunk_size=200):   # filtered before the limit, so hidden ones never count
+        if can_see(user, change, check_):
+            rows.append(change)
+            if len(rows) > limit:
+                break
     return rows[:limit], len(rows) > limit
 
 
 def pending_for(user):
     """Changes this user could decide right now (the review queue)."""
     qs = Change.objects.filter(status=Change.Status.PENDING)
-    if user.can_approve:
-        return qs
-    if user.can_edit:
-        return qs.filter(kind="data", requester=user)
-    return qs.none()
+    if not user.can_edit:
+        return qs.none()
+    check_ = access_checker(user)
+    candidates = qs if user.can_approve else qs.filter(kind="data", requester=user)
+    return qs.filter(pk__in=[c.pk for c in candidates if can_decide(user, c, check_)])
 
 
 def serialize(change: Change, *, detail: bool = True) -> dict:

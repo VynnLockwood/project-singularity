@@ -21,7 +21,7 @@ def _default_access(sender, instance, created, raw=False, **kwargs):
     """Tests only: a new non-admin user gets a `*` grant at its global role (today's reach before grants)."""
     from accounts.models import Role, SchemaGrant
 
-    if created and not raw and instance.role != Role.ADMIN:
+    if created and not raw and instance.role not in (Role.ADMIN, Role.OWNER):
         SchemaGrant.objects.get_or_create(user=instance, schema="*", defaults={"role": instance.role})
 
 

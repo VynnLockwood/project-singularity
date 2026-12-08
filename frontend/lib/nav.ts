@@ -5,7 +5,7 @@ import type { Route, View } from "./route";
 export interface NavItem { view: View; label: string; icon: IconName; minRole: Role; /** stays in the phone bottom bar */ primary?: boolean }
 export interface NavGroup { group: "Work" | "Quality" | "Review" | "System"; items: NavItem[] }
 
-const RANK: Record<Role, number> = { viewer: 0, editor: 1, approver: 2, admin: 3 };
+const RANK: Record<Role, number> = { viewer: 0, editor: 1, approver: 2, admin: 3, owner: 4 };
 
 /** True when `role` has at least the powers of `min` (the server's ROLE_RANK, mirrored). */
 export function atLeast(role: Role, min: Role): boolean {

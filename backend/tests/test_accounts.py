@@ -134,7 +134,7 @@ def test_cannot_remove_last_admin():
     # the "last approver" rule is now "last active admin" (more in test_accounts_manage.py). The only way to
     # reach the guard is an admin whose session is out of date: turned off since, so not an active admin any more.
     admin = make_user("admin@example.com", Role.ADMIN)
-    stale = make_user("stale@example.com", Role.ADMIN)
+    stale = make_user("stale@example.com", Role.OWNER)
     User.objects.filter(pk=stale.pk).update(is_active=False)
     with pytest.raises(RoleChangeDenied) as e:
         change_role(stale, admin, "viewer")

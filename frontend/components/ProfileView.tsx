@@ -1,6 +1,6 @@
 "use client";
 
-import { ROLES, type Me, type Role } from "@/lib/api";
+import { ROLES, roleName, type Me, type Role } from "@/lib/api";
 import { NAV, atLeast, navFor } from "@/lib/nav";
 import type { Navigate } from "@/lib/useRoute";
 import { Badge, Button, Icon, Panel } from "@/components/ui";
@@ -43,12 +43,20 @@ export function ProfileView({ me, navigate }: { me: Me; navigate: Navigate }) {
         <ol className="profile-roles" aria-label="Roles">
           {ROLES.map((r, i) => (
             <li key={r} aria-current={r === me.role ? "true" : undefined} data-included={i <= rank}>
-              <strong>{r}</strong>
+              <strong>{roleName(r)}</strong>
               {summary[i] && <span>{summary[i]}</span>}
               {r === me.role && <span className="profile-you">Yours</span>}
             </li>
           ))}
         </ol>
+      </Panel>
+
+      <Panel title="Your databases">
+        {me.access?.schemas.length ? (
+          <ul className="profile-list" aria-label="Your databases">
+            {me.access.schemas.map((s) => <li key={s.name}><strong>{s.name}</strong> <span className="muted small">{roleName(s.role as Role)}</span></li>)}
+          </ul>
+        ) : <p className="muted">None yet. Ask an admin to give you access on the Users page.</p>}
       </Panel>
 
       <Panel title="You can" actions={<Button size="sm" icon="plug" onClick={() => navigate({ view: "connect" })}>Connect an AI client</Button>}>

@@ -9,7 +9,7 @@ const ROLES: Role[] = ["viewer", "editor", "approver", "admin"];
 
 const caps = (role: Role): Capabilities => ({
   mcpTools: TOOLS.map(([name, minRole]) => ({ name, minRole, allowed: atLeast(role, minRole), description: `${name} does things.` })),
-  roleSummary: ["Read data and the schema", "Edit data, import files, propose schema changes", "Approve changes, settings, backups", "Manage users and roles"],
+  roleSummary: ["Read data and the schema", "Edit data, import files, propose schema changes", "Approve changes, settings, backups", "Manage users and roles", "Make and unmake admins"],
 });
 const me = (role: Role, extra: Partial<Me> = {}): Me => ({
   id: 1, email: "pat@x.com", name: "Pat Lee", role, active: true, lastLoginAt: "2026-11-14T09:30:00Z", capabilities: caps(role), ...extra,
@@ -19,6 +19,7 @@ const PAGES: Record<Role, string[]> = {
   editor: ["Chat", "Database", "Data", "Intelligent query", "Import", "Duplicates", "Scripts", "Activity", "Connect", "Settings"],
   approver: ["Chat", "Database", "Data", "Intelligent query", "Import", "Duplicates", "Scripts", "Activity", "Connect", "Settings"],
   admin: ["Chat", "Database", "Data", "Intelligent query", "Import", "Duplicates", "Scripts", "Activity", "Connect", "Settings", "Users"],
+  owner: ["Chat", "Database", "Data", "Intelligent query", "Import", "Duplicates", "Scripts", "Activity", "Connect", "Settings", "Users"],
 };
 const texts = (list: HTMLElement) => within(list).getAllByRole("listitem").map((li) => li.querySelector("[data-name]")?.textContent);
 
@@ -58,7 +59,7 @@ describe("ProfileView", () => {
     render(<ProfileView me={me("approver")} navigate={vi.fn()} />);
     const ladder = screen.getByRole("list", { name: "Roles" });
     const items = within(ladder).getAllByRole("listitem");
-    expect(items).toHaveLength(4);
+    expect(items).toHaveLength(5);
     expect(items[2]).toHaveAttribute("aria-current", "true");
     expect(items[2]).toHaveTextContent("Approve changes, settings, backups");
   });

@@ -23,7 +23,6 @@ async function setup(api: Partial<Api> = {}, refreshKey = 0, me: Me = editor, pa
     getGraph: api.getGraph ?? vi.fn(async (s: string) => (s === "crm" ? empty : master)),
   };
   vi.doMock("@/lib/api", async (orig) => ({ ...(await orig<typeof import("@/lib/api")>()), ...mocks }));
-  vi.doMock("./UniverseScene", () => ({ webglAvailable: () => false, UniverseScene: () => null }));
   const { DatabaseView } = await import("./DatabaseView");
   const { useRoute } = await import("@/lib/useRoute");
   const props = { me, live: [], onProposed: () => {}, onAskAssistant: () => {} };

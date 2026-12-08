@@ -304,7 +304,7 @@ def test_absent_schema_is_master_and_query_body_conflict_is_400(two):
 
 
 def test_schema_ops_land_in_master_even_with_a_schema(two):
-    u = make_user(Role.EDITOR)
+    u = User.objects.create(username="boss@x.com", email="boss@x.com", role=Role.APPROVER)
     op = [{"op": "create_schema", "name": "hr"}]
     assert Change.objects.get(pk=tools.propose_change(u, op, schema="crm")["id"]).schema == "master"
     assert service.propose(u, op, source="web", schema="crm").schema == "master"

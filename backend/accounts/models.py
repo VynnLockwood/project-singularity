@@ -8,9 +8,11 @@ class Role(models.TextChoices):
     EDITOR = "editor", "Editor"      # read + edit
     APPROVER = "approver", "Approver"  # read + edit + approve
     ADMIN = "admin", "Admin"  # approver + manage users and access
+    OWNER = "owner", "God admin"  # one person (auth.owner): also makes and unmakes admins; nobody can change them
 
 
-ROLE_RANK = {Role.VIEWER: 0, Role.EDITOR: 1, Role.APPROVER: 2, Role.ADMIN: 3}
+ROLE_RANK = {Role.VIEWER: 0, Role.EDITOR: 1, Role.APPROVER: 2, Role.ADMIN: 3, Role.OWNER: 4}
+ADMIN_ROLES = (Role.ADMIN, Role.OWNER)  # reach every database, manage people
 
 
 class User(AbstractUser):
@@ -20,7 +22,10 @@ class User(AbstractUser):
     class Meta(AbstractUser.Meta):
         # emails are stored trimmed and lower-cased (accounts.services.normalize_email); this keeps
         # "Nolan@Gmail.com" and "nolan@gmail.com" from ever being two users, whoever writes the row
-        constraints = [models.UniqueConstraint(Lower("email"), name="accounts_user_email_ci_unique")]
+        constraints = [
+            models.UniqueConstraint(Lower("email"), name="accounts_user_email_ci_unique"),
+            models.UniqueConstraint(fields=["role"], condition=models.Q(role="owner"), name="accounts_user_one_owner"),
+        ]
 
     @property
     def rank(self) -> int:
@@ -41,6 +46,10 @@ class User(AbstractUser):
     @property
     def can_admin(self) -> bool:
         return self.rank >= ROLE_RANK[Role.ADMIN]
+
+    @property
+    def is_owner(self) -> bool:
+        return self.role == Role.OWNER
 
 
 GRANT_ROLES = (Role.VIEWER, Role.EDITOR, Role.APPROVER)  # admin is global, never a grant

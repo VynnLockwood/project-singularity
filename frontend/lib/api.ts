@@ -1,8 +1,12 @@
 import type { DataView } from "./dataRoute";
 
-export type Role = "viewer" | "editor" | "approver" | "admin";
+export type Role = "viewer" | "editor" | "approver" | "admin" | "owner";
 /** Lowest to highest; each role can do everything the ones before it can. */
-export const ROLES: readonly Role[] = ["viewer", "editor", "approver", "admin"];
+export const ROLES: readonly Role[] = ["viewer", "editor", "approver", "admin", "owner"];
+/** How a role is written on screen. */
+export const roleName = (r: Role) => (r === "owner" ? "god admin" : r);
+export interface Grant { schema: string; role: "viewer" | "editor" | "approver" | "none"; stale?: boolean }
+export interface UserAccess { grants: Grant[]; cap: Role }
 
 /** One MCP tool and whether this person's role may call it (from the server's own tool table). */
 export interface McpCapability {
@@ -26,6 +30,8 @@ export interface Me {
   lastLoginAt?: string | null;
   /** older servers send none */
   capabilities?: Capabilities;
+  /** the databases this person reaches, with their level on each */
+  access?: { all: boolean; schemas: { name: string; role: string }[] };
 }
 
 const BASE = process.env.NEXT_PUBLIC_API_BASE ?? "/api";
@@ -87,7 +93,7 @@ export class ApiError extends Error {
   }
 }
 
-export async function call<T>(method: "GET" | "POST" | "PATCH" | "DELETE", path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+export async function call<T>(method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE", path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const headers: Record<string, string> = {};
   if (method !== "GET") {
     if (!csrfToken()) await fetch(`${BASE}/csrf`, { credentials: "same-origin" });
@@ -462,9 +468,13 @@ export interface User {
   role: Role;
   active: boolean;
   lastLoginAt: string | null;
+  /** sent by the Users endpoints: what they can reach */
+  access?: { all: boolean; schemas: { name: string; role: string }[] };
 }
 export const listUsers = () => call<{ users: User[] }>("GET", "/users").then((r) => r.users ?? []);
-export const createUser = (body: { email: string; role: Role; name?: string }) => call<User>("POST", "/users", body);
+export const getUserAccess = (id: number) => call<UserAccess>("GET", `/users/${id}/access`);
+export const setUserAccess = (id: number, grants: Grant[]) => call<UserAccess>("PUT", `/users/${id}/access`, { grants });
+export const createUser = (body: { email: string; role: Role; name?: string; access?: Grant[] }) => call<User>("POST", "/users", body);
 export const updateUser = (id: number, fields: { role?: Role; active?: boolean }) => call<User>("PATCH", `/users/${id}`, fields);
 
 // ---- scripts: pg_dump-style SQL intake (editor only) ---------------------------

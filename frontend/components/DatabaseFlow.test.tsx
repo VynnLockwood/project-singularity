@@ -28,7 +28,6 @@ async function setup(me: Me) {
     proposeChange: vi.fn().mockResolvedValue(aChange),
   };
   vi.doMock("@/lib/api", async (orig) => ({ ...(await orig<typeof import("@/lib/api")>()), ...mocks }));
-  vi.doMock("./UniverseScene", () => ({ webglAvailable: () => false, UniverseScene: () => null }));
   const { DatabaseView } = await import("./DatabaseView");
   const { useState } = await import("react");
   const { useRoute } = await import("@/lib/useRoute");

@@ -218,6 +218,8 @@ def test_create_user_with_initial_access(client, admin):
 
 
 def test_new_user_without_access_has_no_grants(admin):
+    admin.role = Role.OWNER
+    admin.save(update_fields=["role"])
     user = create_user(admin, "new@example.com", "approver")
     assert grants_of(user) == []
     assert user_access(user) == {"grants": [], "cap": "approver"}
@@ -226,6 +228,8 @@ def test_new_user_without_access_has_no_grants(admin):
 
 
 def test_promotion_raises_star_grant_only_when_it_matched_the_old_role(admin):
+    admin.role = Role.OWNER
+    admin.save(update_fields=["role"])
     viewer = make("v@example.com", Role.VIEWER)
     SchemaGrant.objects.create(user=viewer, schema="*", role="viewer")
     SchemaGrant.objects.create(user=viewer, schema="crm", role="viewer")
@@ -283,7 +287,9 @@ def test_resending_get_output_is_a_no_op_whatever_the_collation(client, admin, m
     assert set(SchemaGrant.objects.filter(user=target).values_list("pk", flat=True)) < set(ids)
 
 
-def test_promotion_to_admin_clears_grants_and_demotion_does_not_revive_them(client, admin):
+def test_promotion_to_admin_clears_grants_and_demotion_gives_all_at_the_new_role(client, admin):
+    admin.role = Role.OWNER
+    admin.save(update_fields=["role"])
     target = make("t@example.com", Role.APPROVER)
     SchemaGrant.objects.create(user=target, schema="*", role="approver")
     SchemaGrant.objects.create(user=target, schema="crm", role="viewer")
@@ -293,9 +299,7 @@ def test_promotion_to_admin_clears_grants_and_demotion_does_not_revive_them(clie
     assert details["access_cleared"] == [{"schema": "*", "role": "approver"}, {"schema": "crm", "role": "viewer"}]
     assert user_access(target) == {"grants": [], "cap": "admin"}
     change_role(admin, target, "editor")
-    assert grants_of(target) == [] and user_access(target) == {"grants": [], "cap": "editor"}
-    from accounts import access
-    assert access.readable_schemas(target) == []
+    assert grants_of(target) == [("*", "editor")]   # keeps the reach they had, at the new role
 
     plain = make("p@example.com", Role.VIEWER)
     change_role(admin, plain, "admin")

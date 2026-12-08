@@ -2,8 +2,6 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { getGraph, type SchemaGraph } from "@/lib/api";
-import { layoutUniverse, type Universe } from "@/lib/universe";
-import { UniverseScene, webglAvailable } from "./UniverseScene";
 import { CARD_W, HEAD_H, ROW_H, layoutSchema } from "@/lib/layout";
 import { Button } from "./ui";
 
@@ -69,7 +67,7 @@ export function SchemaDiagram({ graph, selected = null, onSelect, fit = false }:
   );
 }
 
-/** Side panel for the table picked in the diagram (2D or 3D). */
+/** Side panel for the table picked in the diagram. */
 export function TablePanel({ graph, name, onOpenFields }: { graph: SchemaGraph; name: string; onOpenFields?: (name: string) => void }) {
   const t = graph.tables.find((x) => x.name === name);
   if (!t) return null;
@@ -90,16 +88,11 @@ export function TablePanel({ graph, name, onOpenFields }: { graph: SchemaGraph; 
   );
 }
 
-type Mode = "3d" | "2d";
-
 export function SchemaView({ schema, refreshKey, table = null, onOpenTable }: {
   schema: string; refreshKey: number; table?: string | null; onOpenTable?: (name: string) => void;
 }) {
   const [graph, setGraph] = useState<SchemaGraph | null>(null);
-  const [universe, setUniverse] = useState<Universe | null>(null);
   const [error, setError] = useState("");
-  const [canGl] = useState(() => webglAvailable());
-  const [mode, setMode] = useState<Mode>(canGl ? "3d" : "2d");
   const [selected, setSelected] = useState<string | null>(table);
   const [fit, setFit] = useState(false);
   const [seenTable, setSeenTable] = useState(table);
@@ -111,20 +104,12 @@ export function SchemaView({ schema, refreshKey, table = null, onOpenTable }: {
   useEffect(() => {
     let current = true;
     setGraph(null);
-    setUniverse(null);
     setError("");
     getGraph(schema)
       .then((g) => { if (current) setGraph(g); })
       .catch(() => { if (current) setError("Could not load the schema."); });
     return () => { current = false; };
   }, [schema, refreshKey]);
-
-  useEffect(() => {
-    if (!graph) return;
-    let live = true;
-    layoutUniverse(graph).then((u) => { if (live) setUniverse(u); });
-    return () => { live = false; };
-  }, [graph]);
 
   useEffect(() => {
     if (graph && selected && !graph.tables.some((t) => t.name === selected)) setSelected(null);
@@ -135,40 +120,15 @@ export function SchemaView({ schema, refreshKey, table = null, onOpenTable }: {
 
   return (
     <div>
-      <div className="grid-bar">
-        <div className="segmented" role="group" aria-label="View">
-          <button aria-pressed={mode === "2d"} onClick={() => setMode("2d")}>2D</button>
-          {canGl && <button aria-pressed={mode === "3d"} onClick={() => setMode("3d")}>3D</button>}
-        </div>
-        {mode === "2d" && graph.tables.length > 0 && (
+      {graph.tables.length > 0 && (
+        <div className="grid-bar">
           <Button size="sm" variant="ghost" aria-pressed={fit} onClick={() => setFit((f) => !f)}>Fit to width</Button>
-        )}
-        {mode === "3d" && <span className="muted small">drag to orbit, scroll to zoom, click a table</span>}
-      </div>
-      {mode === "2d" || graph.tables.length === 0 ? (
-        <div className="schema-2d">
-          <SchemaDiagram graph={graph} selected={selected} onSelect={setSelected} fit={fit} />
-          {selected && <TablePanel graph={graph} name={selected} onOpenFields={onOpenTable} />}
-        </div>
-      ) : (
-        <div className="universe-wrap">
-          {universe ? (
-            <UniverseScene universe={universe} selected={selected} onSelect={setSelected} onUnavailable={() => setMode("2d")} />
-          ) : (
-            <p className="muted">Laying out…</p>
-          )}
-          <div>
-            <ul className="universe-list" aria-label="Tables">
-              {graph.tables.map((t) => (
-                <li key={t.name}>
-                  <button className="link" aria-pressed={selected === t.name} onClick={() => setSelected(selected === t.name ? null : t.name)}>{t.name}</button>
-                </li>
-              ))}
-            </ul>
-            {selected && <TablePanel graph={graph} name={selected} onOpenFields={onOpenTable} />}
-          </div>
         </div>
       )}
+      <div className="schema-2d">
+        <SchemaDiagram graph={graph} selected={selected} onSelect={setSelected} fit={fit} />
+        {selected && <TablePanel graph={graph} name={selected} onOpenFields={onOpenTable} />}
+      </div>
     </div>
   );
 }

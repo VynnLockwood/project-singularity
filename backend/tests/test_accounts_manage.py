@@ -139,11 +139,13 @@ def test_last_admin_is_protected(admin):
     with pytest.raises(UserManagementDenied):
         set_user_active(admin, admin, False)
 
+    make_user("god@example.com", Role.OWNER)
     editor = make_user("ed@example.com", Role.EDITOR)
     ch = service.propose(editor, [{"op": "set_user_role", "email": "admin@example.com", "role": "viewer"}], source="mcp")
-    assert ch.status == "rejected"  # dry run as the only admin: self-change refused
+    assert ch.status == "pending"  # touching an admin waits for the god admin
 
-    stale = make_user("stale@example.com", Role.ADMIN)
+    User.objects.filter(role=Role.OWNER).delete()
+    stale = make_user("stale@example.com", Role.OWNER)
     User.objects.filter(pk=stale.pk).update(is_active=False)  # turned off elsewhere; this object is out of date
     with pytest.raises(UserManagementDenied) as e:
         change_role(stale, admin, "viewer")
@@ -155,13 +157,13 @@ def test_last_admin_is_protected(admin):
 
 
 def test_admins_manage_each_other(admin):
-    other = make_user("admin2@example.com", Role.ADMIN)
+    other = make_user("admin2@example.com", Role.OWNER)
     change_role(other, admin, "approver")
     admin.refresh_from_db()
     assert admin.role == Role.APPROVER
     entry = AuditLog.objects.get(action="user.role_changed")
     assert entry.actor_email == "admin2@example.com" and entry.target == "admin@example.com"
-    assert entry.details == {"from": "admin", "to": "approver"}
+    assert entry.details == {"from": "admin", "to": "approver", "access_star_granted": "approver"}
     with pytest.raises(UserManagementDenied):  # now an approver: cannot grant admin back
         change_role(admin, other, "viewer")
 
@@ -171,7 +173,9 @@ def test_only_admin_grants_admin(admin):
     target = make_user("t@example.com", Role.EDITOR)
     with pytest.raises(UserManagementDenied):
         change_role(approver, target, "admin")
-    change_role(admin, target, "admin")
+    with pytest.raises(UserManagementDenied):
+        change_role(admin, target, "admin")
+    change_role(make_user("god@example.com", Role.OWNER), target, "admin")
     target.refresh_from_db()
     assert target.role == Role.ADMIN
 
@@ -273,8 +277,9 @@ def test_dry_run_actor_for_role_ops_prefers_an_admin_who_is_not_the_target():
     editor = make_user("ed@example.com", Role.EDITOR)
     first = make_user("first@example.com", Role.ADMIN)
     second = make_user("second@example.com", Role.ADMIN)
+    god = make_user("god@example.com", Role.OWNER)
     ops = [{"op": "set_user_role", "email": "FIRST@example.com", "role": "editor"}]
-    assert service._dry_run_actor(editor, ops) == second
+    assert service._dry_run_actor(editor, ops) == god   # touching an admin is the god admin's review
     assert service._dry_run_actor(editor, ROLE_OPS) == first
 
 

@@ -86,6 +86,7 @@ def _yaml_config() -> dict:
     if isinstance(seeds, list):  # anything else is left for ensure_seed_admins to warn about and ignore
         seeds = [e.lower() if isinstance(e, str) else e for e in seeds]
     cfg["auth"]["seedAdmins"] = seeds
+    cfg["auth"].setdefault("owner", "")
     cfg["chat"]["models"] = seed_models(cfg["chat"])  # seed for the site-managed list
     return cfg
 

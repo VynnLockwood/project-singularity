@@ -117,15 +117,14 @@ def test_drop_makes_pending_change_stale(approver):
     assert service.approve(approver, c.pk).status == "stale"
 
 
-def test_create_schema_waits_for_approver(editor, approver):
-    c = service.propose(editor, [{"op": "create_schema", "name": "crm"}], source="web")
+def test_create_schema_needs_an_approver(editor, approver):
+    with pytest.raises(service.ChangeError) as e:
+        service.propose(editor, [{"op": "create_schema", "name": "crm"}], source="web")
+    assert e.value.code == "forbidden"
+    c = service.propose(approver, [{"op": "create_schema", "name": "crm"}], source="web")
     assert c.status == "pending" and c.kind == "schema" and c.schema == "master"
     assert not service.can_decide(editor, c)
-    with pytest.raises(service.ChangeError) as e:
-        service.approve(editor, c.pk)
-    assert e.value.code == "forbidden"
-    c = service.approve(approver, c.pk)
-    assert c.status == "applied"
+    assert service.approve(approver, c.pk).status == "applied"
     assert "crm" in [m["name"] for m in introspect.managed_schemas()]
 
 

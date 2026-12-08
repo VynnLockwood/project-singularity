@@ -87,9 +87,10 @@ def test_me_has_role_summary(client):
         "Edit data, import files, propose schema changes",
         "Approve changes, settings, backups",
         "Manage users, roles and who can reach each database",
+        "Make and unmake admins; cannot be changed by anyone",
     ]
     tool = next(t for t in me["capabilities"]["mcpTools"] if t["name"] == "approve_change")
-    assert tool["minRole"] == "approver" and tool["allowed"] is False and tool["description"]
+    assert tool["minRole"] == "editor" and tool["allowed"] is False and tool["description"]
 
 
 def test_every_tool_is_listed():
@@ -138,7 +139,7 @@ def test_last_active_admin_guard_is_reached_and_maps_to_400():
     """A stale in-memory admin actor (its DB row already demoted) gets past the admin check, so the service
     reaches the last-admin guard; the view helper maps that refusal to exactly 400."""
     from accounts import views
-    actor, last = make("a@example.com", Role.ADMIN), make("l@example.com", Role.ADMIN)
+    actor, last = make("a@example.com", Role.OWNER), make("l@example.com", Role.ADMIN)
     User.objects.filter(pk=actor.pk).update(role=Role.VIEWER)  # actor object in memory still says admin
     for act in (lambda: services.set_user_active(actor, last, False), lambda: services.change_role(actor, last, "viewer")):
         with pytest.raises(services.UserManagementDenied, match="last active admin") as exc:

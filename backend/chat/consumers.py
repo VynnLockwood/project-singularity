@@ -14,6 +14,19 @@ def _current(user_id):
     return User.objects.filter(pk=user_id).only("role", "is_active").first()
 
 
+@database_sync_to_async
+def _may_see(user_id, payload) -> bool:
+    """A change event is delivered only to someone who may see that change."""
+    if payload.get("type") != "change":
+        return True
+    from accounts.models import User
+    from approvals import service
+    from approvals.models import Change
+
+    change = Change.objects.filter(pk=payload.get("change", {}).get("id")).first()
+    return change is None or service.can_see(User.objects.get(pk=user_id), change)
+
+
 class EventsConsumer(AsyncJsonWebsocketConsumer):
     """Server-to-browser events for the signed-in user. Nothing the client sends is acted on."""
 
@@ -52,6 +65,8 @@ class EventsConsumer(AsyncJsonWebsocketConsumer):
         user = await _current(self.user_id)
         if user is None or not user.is_active or not user.can_read or user.can_approve != self.approver:
             await self._end()
+            return
+        if not await _may_see(user.pk, message["payload"]):
             return
         await self.send_json(message["payload"])
 
