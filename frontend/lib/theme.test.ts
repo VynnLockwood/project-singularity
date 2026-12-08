@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { readTokens } from "./contrast";
+import { contrastRatio, readTokens } from "./contrast";
 
 const css = (f: string) => readFileSync(path.resolve(__dirname, "../app", f), "utf8");
 
@@ -13,4 +13,20 @@ it("loads Barlow and drops Chakra Petch", () => {
   const layout = css("layout.tsx");
   expect(layout).toContain("@fontsource/barlow-condensed/600.css");
   expect(layout).not.toContain("chakra");
+});
+it("keeps dim text readable over the brightest part of the sky", () => {
+  const t = readTokens(css("tokens.css"));
+  const rgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const scrim = Number(/--scrim-top:\s*(\d+)%/.exec(css("tokens.css"))![1]) / 100;
+  const under = 255 * (1 - scrim); // white disk pixel behind the scrim
+  const mixed = "#" + rgb(t["--surface-1"]).map((c) => Math.round(c * 0.76 + under * 0.24).toString(16).padStart(2, "0")).join("");
+  expect(contrastRatio(t["--text-dim"], mixed)).toBeGreaterThanOrEqual(4.5);
+});
+it("shows the new sky", () => {
+  expect(css("shell.css")).toContain('url("./singularity-sky.webp")');
+  expect(css("shell.css")).not.toContain("blackhole");
+});
+it("never traps fixed dialogs inside the content area", () => {
+  const rules = css("shell.css").split("}").filter((r) => /\.content\b/.test(r.split("{")[0]));
+  for (const r of rules) expect(r).not.toMatch(/backdrop-filter|transform|filter:/);
 });

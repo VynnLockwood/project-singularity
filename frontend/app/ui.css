@@ -29,7 +29,7 @@
 .ui-badge[data-tone="idle"] { background: var(--surface-3); color: var(--text-dim); }
 
 /* ---- Panel ---- */
-.ui-panel { background: var(--surface-1); border: 1px solid var(--line); border-radius: var(--radius-panel); padding: var(--space-4); }
+.ui-panel { background: var(--glass); border: 1px solid var(--line-glass); border-radius: var(--radius-panel); padding: var(--space-4); }
 .ui-panel-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-3); }
 .ui-panel-title { margin: 0; }
 .ui-panel-actions { display: flex; gap: var(--space-2); }

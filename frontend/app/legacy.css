@@ -325,3 +325,6 @@ textarea.code { width: 100%; color: var(--text); }
 .scripts details.warning { border-left: 3px solid var(--redshift); padding-left: var(--space-3); }
 .access-panel { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-2); min-width: 18rem; font-family: var(--font-text); }
 .access-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); font-size: var(--size-small); }
+
+/* glass over the sky */
+.change, .stat-tile, .grid-scroll, .schema-scroll { background: var(--glass); border-color: var(--line-glass); }
