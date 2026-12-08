@@ -105,7 +105,7 @@ export function RelationsTab({ me, schema, table, graph, refreshKey, onProposed,
             {pointsTo.map((r, i) => (
               <li key={i}>
                 <span>{r.from.table}.{r.from.column} → {r.to.table}.{r.to.column}</span>
-                <Button size="sm" variant="ghost" icon="external" onClick={() => onOpenTable(r.to.table)}>Open {r.to.table}</Button>
+                <Button size="sm" variant="ghost" icon="external" onClick={() => onOpenTable(r.to.table)}>Open <span className="ident">{r.to.table}</span></Button>
               </li>
             ))}
           </ul>
@@ -117,7 +117,7 @@ export function RelationsTab({ me, schema, table, graph, refreshKey, onProposed,
             {referencedBy.map((r, i) => (
               <li key={i}>
                 <span>{r.from.table}.{r.from.column} → {r.to.table}.{r.to.column}</span>
-                <Button size="sm" variant="ghost" icon="external" onClick={() => onOpenTable(r.from.table)}>Open {r.from.table}</Button>
+                <Button size="sm" variant="ghost" icon="external" onClick={() => onOpenTable(r.from.table)}>Open <span className="ident">{r.from.table}</span></Button>
               </li>
             ))}
           </ul>

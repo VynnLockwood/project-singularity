@@ -30,3 +30,14 @@ it("never traps fixed dialogs inside the content area", () => {
   const rules = css("shell.css").split("}").filter((r) => /\.content\b/.test(r.split("{")[0]));
   for (const r of rules) expect(r).not.toMatch(/backdrop-filter|transform|filter:/);
 });
+const sheets = () => ["base.css", "shell.css", "ui.css", "legacy.css"].flatMap((f) => css(f).replace(/\/\*[\s\S]*?\*\//g, "").split("}"));
+it("capitalises chrome only, never user data", () => {
+  const caps = sheets().filter((r) => r.includes("uppercase")).map((r) => r.split("{")[0]).join(",");
+  expect(caps).toContain(".ui-button");
+  expect(caps).toContain(".shell-nav-item");
+  expect(caps).not.toMatch(/crumbs|\bh[1-3]\b|\btd\b|\.grid\b|input|textarea|\.bubble|\.md\b/);
+});
+it("leaves names and emails inside chrome as written", () => {
+  const plain = sheets().filter((r) => r.includes("text-transform: none")).map((r) => r.split("{")[0]).join(",");
+  for (const s of [".ident", "code", ".shell-me", ".shell-role"]) expect(plain).toContain(s);
+});

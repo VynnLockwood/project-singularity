@@ -94,3 +94,19 @@
 .ui-palette-none { margin: 0; padding: var(--space-5); color: var(--text-dim); text-align: center; }
 .ui-palette-foot { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); padding: var(--space-2) var(--space-4); border-top: 1px solid var(--line); font-size: var(--size-small); color: var(--text-faint); }
 @media (max-width: 720px) { .ui-palette-backdrop { padding-top: var(--space-4); } .ui-palette-foot { display: none; } }
+
+/* ---- space chrome: fixed English labels in condensed capitals ---- */
+.shell-brand-name, .shell-nav-item, .shell-review, .ui-button, .button, .tab, .ui-badge, .badge, .ui-panel-title { font-family: var(--font-title); text-transform: uppercase; letter-spacing: 0.1em; }
+.ident, .ui-button code, .ui-panel-title code, .shell-me, .shell-role { font-family: var(--font-text); text-transform: none; letter-spacing: normal; }
+.shell-nav-item[aria-current="page"], .shell-rail[data-more="open"] .shell-nav-item[aria-current="page"] { background: var(--surface-3); box-shadow: none; }
+.shell-nav-item[aria-current="page"] > .ui-icon { width: 8px; height: 8px; margin: 0 5px; overflow: hidden; border-radius: 50%; background: var(--blueshift); color: transparent; box-shadow: 0 0 10px var(--blueshift); }
+.shell-nav-item[aria-current="page"] > .ui-icon * { visibility: hidden; }
+.shell-brand-mark { box-shadow: 0 0 0 2px var(--text); }
+.shell-brand-mark::after { display: none; }
+.shell-review[data-waiting="true"] { background: var(--disk); border-color: var(--disk); color: var(--on-disk); }
+.shell-review[data-waiting="true"] .shell-nav-count { background: var(--on-disk); color: var(--disk); }
+.ui-button:not([data-variant="primary"], [data-variant="ghost"], [data-variant="danger"]) { background: transparent; border-color: var(--text-faint); }
+.button, .button:hover:not(:disabled) { border-color: var(--text-faint); }
+.db-tabs { border-bottom: 0; gap: var(--space-2); }
+.db-tabs .tab, .db-tabs .tab[data-active="true"] { margin: 0; border: 1px solid var(--line-glass); border-radius: 999px; padding: 6px 16px; background: var(--surface-3); color: var(--text); }
+.db-tabs .tab[data-active="true"] { background: var(--disk); color: var(--on-disk); }

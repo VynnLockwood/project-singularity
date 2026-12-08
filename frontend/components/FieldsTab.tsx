@@ -163,7 +163,7 @@ export function FieldsTab({ me, schema, table, refreshKey, onProposed }: {
         </Panel>
       )}
       {formOpen && action && (
-        <Panel className="fields-form" title={action.kind === "add" ? "Add field" : `${action.kind === "rename" ? "Rename" : action.kind === "type" ? "Change type of" : "Comment on"} ${action.column}`}>
+        <Panel className="fields-form" title={action.kind === "add" ? "Add field" : <>{action.kind === "rename" ? "Rename" : action.kind === "type" ? "Change type of" : "Comment on"} <span className="ident">{action.column}</span></>}>
         <form
           className="db-inline-form"
           onSubmit={(e) => { e.preventDefault(); if (canReview) setReview(true); }}
