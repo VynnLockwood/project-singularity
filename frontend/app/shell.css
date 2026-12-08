@@ -111,7 +111,9 @@
 }
 
 /* ---- sign-in and standalone pages ---- */
-.signin { min-height: 100vh; display: flex; align-items: center; padding: var(--space-6) clamp(var(--space-5), 9vw, 9rem); }
+.signin { min-height: 100vh; display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); background: var(--void); }
+.signin-sky { background: url("./singularity-sky.webp") 80% 50% / cover no-repeat; border-right: 1px solid var(--line-glass); }
+.signin-card { align-self: center; padding: var(--space-6) clamp(var(--space-5), 4vw, 5rem); }
 .signin-card { max-width: 30rem; display: flex; flex-direction: column; align-items: flex-start; }
 .signin-mark { width: 28px; height: 28px; margin: 0 8px var(--space-5); }
 .signin-mark::after { left: -10px; right: -10px; top: 11px; height: 6px; }
@@ -121,7 +123,7 @@
 .signin-action .ui-button { min-height: 44px; padding: 0 20px; font-size: 15px; }
 .signin-action p { margin: 0; }
 .signin-note { margin: 0; max-width: 24rem; font-size: var(--size-small); color: var(--text-dim); }
-@media (max-width: 900px) { .signin { align-items: flex-end; padding-bottom: 12vh; } }
+@media (max-width: 900px) { .signin { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(420px, 1fr) auto; } .signin-sky { border-right: 0; } }
 
 .center-panel { width: min(30rem, 100%); text-align: left; }
 .center-panel .actions { margin-top: var(--space-4); }

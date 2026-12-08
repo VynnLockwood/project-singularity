@@ -34,4 +34,9 @@ describe("i18n", () => {
       expect(t("th", key)).toBeTruthy();
     }
   });
+
+  it("shows the black hole beside the sign-in card", () => {
+    render(<Home locale="en" loginUrl="/login" />);
+    expect(screen.getByRole("img", { name: "A black hole with a glowing accretion disk" })).toHaveClass("signin-sky");
+  });
 });
