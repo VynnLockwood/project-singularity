@@ -66,6 +66,8 @@ export function useJob(target: string): UseJob {
 
   useEffect(() => {
     let current = true;
+    setJob(null); setError(""); setLost(false);   // another target: nothing of the last one stays on screen
+    if (!target) return;
     jobsFor(target).then((list) => {
       const live = list.find(isLive);
       if (current && live) follow(live);

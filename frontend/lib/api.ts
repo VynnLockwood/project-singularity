@@ -418,8 +418,9 @@ export const listDuplicates = (table?: string) =>
   call<{ groups: DuplicateSummary[]; tables: Record<string, number> }>(
     "GET", `/duplicates${table ? `?table=${encodeURIComponent(table)}` : ""}`);
 export const getDuplicate = (id: number) => call<DuplicateDetail>("GET", `/duplicates/${id}`);
-export const scanDuplicates = (table: string, threshold?: number) =>
-  call<ScanResult>("POST", "/duplicates/scan", threshold === undefined ? { table } : { table, threshold });
+/** Starts the scan in the background; its job ends with a ScanResult in `result`. */
+export const scanDuplicatesAsync = (table: string, threshold?: number) =>
+  call<BackgroundJob>("POST", "/duplicates/scan?async=1", threshold === undefined ? { table } : { table, threshold });
 export const dismissDuplicate = (id: number) => call<DuplicateSummary>("POST", `/duplicates/${id}/dismiss`, {});
 export const reopenDuplicate = (id: number) => call<DuplicateSummary>("POST", `/duplicates/${id}/reopen`, {});
 export const mergeDuplicate = (id: number, survivorId: number) =>

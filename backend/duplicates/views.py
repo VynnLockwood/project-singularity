@@ -4,6 +4,7 @@ from django.http import JsonResponse
 from accounts.api import endpoint, error
 from approvals import service as changes
 from audit.models import record
+from runner import service as runner
 from schema.http import schema_for, schema_param, unknown_schema_is_400
 
 from . import service
@@ -54,9 +55,15 @@ def scan(request):
     fields = b.get("fields")
     if fields is not None and (not isinstance(fields, list) or not all(isinstance(f, str) for f in fields)):
         return error("fields must be a list of column names")
+    schema = schema_for(request, "editor", b)
+    table = str(b.get("table", ""))
     try:
-        result = service.scan(str(b.get("table", "")), request.user, fields=fields, threshold=b.get("threshold"),
-                              schema=schema_for(request, "editor", b))
+        if request.GET.get("async") == "1":
+            # a big table takes longer than one request may: the page follows /api/jobs/<id>
+            job = runner.start(request.user, "dup_scan", f"scan:{schema}.{table}",
+                               table=table, fields=fields, threshold=b.get("threshold"), schema=schema)
+            return JsonResponse(runner.view(job), status=202)
+        result = service.scan(table, request.user, fields=fields, threshold=b.get("threshold"), schema=schema)
     except service.DuplicateError as exc:
         return _fail(exc)
     record(request.user, "duplicates.scanned", target=result["table"], details=result)

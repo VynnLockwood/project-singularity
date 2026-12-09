@@ -9,6 +9,7 @@ from config.siconfig import get_config
 from schema import introspect, roles, rows as rows_mod
 from schema.conn import ro_connection
 from schema.util import jsonable
+from scripts.progress import STEP, as_progress
 
 from .models import DuplicateGroup
 
@@ -61,8 +62,10 @@ def audit_columns(described: dict) -> set[str]:
     return roles.hidden_columns() | {c for r, c in role_cols.items() if r != "primary_key"}
 
 
-def scan(table: str, user, *, fields: list[str] | None = None, threshold: float | None = None,
-         schema: str = "master") -> dict:
+def plan(table: str, *, fields: list[str] | None = None, threshold: float | None = None, schema: str = "master") -> dict:
+    """Everything a scan needs, checked: raises DuplicateError for a table, field or threshold it cannot scan.
+
+    This is the request side of the scan job: a refusal comes back at once instead of in the job."""
     d = _describe(table, schema)
     columns = {c["name"]: c for c in d["columns"]}
     role_cols = roles.roles_of(d)
@@ -79,25 +82,44 @@ def scan(table: str, user, *, fields: list[str] | None = None, threshold: float 
     threshold = cfg["threshold"] if threshold is None else threshold
     if not isinstance(threshold, (int, float)) or not 0.5 <= threshold <= 1:
         raise DuplicateError("threshold must be between 0.5 and 1")
-    max_rows = cfg["maxRows"]
+    return {"table": table, "schema": schema, "pk": pk, "fields": fields, "threshold": float(threshold),
+            "max_rows": cfg["maxRows"], "active": role_cols.get("is_active")}
 
-    active = role_cols.get("is_active")
+
+def scan(table: str, user, *, fields: list[str] | None = None, threshold: float | None = None,
+         schema: str = "master", progress=None) -> dict:
+    p = plan(table, fields=fields, threshold=threshold, schema=schema)
+    pk, fields, threshold, max_rows, active = p["pk"], p["fields"], p["threshold"], p["max_rows"], p["active"]
+    track = as_progress(progress)
+
+    where = sql.SQL(" WHERE {} IS DISTINCT FROM false").format(sql.Identifier(active)) if active else sql.SQL("")
     q = sql.SQL("SELECT {pk} AS pk, {cols} FROM {t}{w} ORDER BY {pk} LIMIT {n}").format(
         pk=sql.Identifier(pk),
         cols=sql.SQL(", ").join(sql.Identifier(f) for f in fields), t=sql.Identifier(schema, table),
-        w=sql.SQL(" WHERE {} IS DISTINCT FROM false").format(sql.Identifier(active)) if active else sql.SQL(""),
-        n=sql.Literal(max_rows + 1))
+        w=where, n=sql.Literal(max_rows + 1))
+    count = sql.SQL("SELECT count(*) AS n FROM (SELECT 1 FROM {t}{w} LIMIT {n}) x").format(
+        t=sql.Identifier(schema, table), w=where, n=sql.Literal(max_rows + 1))
     with ro_connection() as conn:
         conn.execute("SET TRANSACTION READ ONLY")
-        data = conn.execute(q).fetchall()
+        total = min(conn.execute(count).fetchone()["n"], max_rows + 1)
+        track.stage("reading", total=total)
+        data = []
+        for row in conn.execute(q):
+            data.append(row)
+            if len(data) % STEP == 0:
+                track.advance(len(data), table)
+        track.advance(len(data), table)
     truncated = len(data) > max_rows
     data = data[:max_rows]
 
+    track.stage("comparing")   # one call into the engine: it has no count to report, only the time
+    track.log(f"Comparing {len(data):,} {'record' if len(data) == 1 else 'records'} on {', '.join(fields)}")
     found = _engine().find_duplicates([(r["pk"], [r[f] or "" for f in fields]) for r in data], float(threshold))
 
+    track.stage("saving", total=len(found))
     existing = {g.key: g for g in DuplicateGroup.objects.filter(schema=schema, table_name=table)}
     keep, created = set(), 0
-    for ids, score in found:
+    for n, (ids, score) in enumerate(found, 1):
         key = group_key(table, ids, schema)
         keep.add(key)
         g = existing.get(key)
@@ -107,6 +129,7 @@ def scan(table: str, user, *, fields: list[str] | None = None, threshold: float 
         else:
             g.score, g.fields = score, fields
             g.save(update_fields=["score", "fields"])
+        track.advance(n, table)
     stale = [g.pk for k, g in existing.items() if k not in keep]
     DuplicateGroup.objects.filter(pk__in=stale).delete()
     return {"schema": schema, "table": table, "scanned": len(data), "truncated": truncated, "groups": len(found),
