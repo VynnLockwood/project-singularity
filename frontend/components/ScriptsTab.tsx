@@ -9,21 +9,37 @@ import {
   getScriptLimits,
   listScripts,
   pasteScript,
-  submitScript,
+  submitScriptAsync,
   uploadScriptChunked,
   validateScriptAsync,
   type GraphTable,
+  type JobProgress,
   type ScriptInfo,
   type ScriptReport,
 } from "@/lib/api";
+import { fmtSize } from "@/lib/format";
 import { explain } from "@/lib/scriptProblems";
+import { ScriptProgress, type Step } from "./ScriptProgress";
 
-const POLL_MS = 2000;       // how often the running check is asked for its phase
+const POLL_MS = 1000;       // how often a running job is asked how far it is
 const DEBOUNCE_MS = 1000;   // a customize edit re-runs the check once typing stops
 
 const PHASE_LABEL: Record<string, string> = {
-  queued: "Starting", reading: "Reading", parsing: "Parsing", checking: "Checking rows", dry_run: "Dry run",
+  queued: "Starting", reading: "Reading", parsing: "Parsing", checking: "Checking rows",
+  linking: "Checking links", dry_run: "Dry run", proposing: "Creating the change",
 };
+
+/** The job that is running now. */
+type Job = JobProgress & { kind: "upload" | "check" | "submit"; since?: string };
+
+/** What the counts of the running job say, in words. Characters of the file are only shown as a percentage. */
+function countText(job: Job): string {
+  const done = job.done ?? 0;
+  if (job.kind === "upload" || job.phase === "reading") return job.total ? `${fmtSize(done)} / ${fmtSize(job.total)}` : "";
+  if (job.phase === "parsing" || !done) return job.item ?? "";
+  const rows = job.total ? `${done.toLocaleString()} / ${job.total.toLocaleString()} rows` : `${done.toLocaleString()} rows`;
+  return job.item ? `${rows} · ${job.item}` : rows;
+}
 const KIND_LABEL: Record<string, string> = {
   logic: "Functions, triggers and policies", extension: "Extensions", sequence: "Sequences",
   default: "Sequence defaults", permission: "Permissions",
@@ -32,8 +48,6 @@ const SOURCE_LABEL: Record<string, string> = { detected: "named in the file", ch
 const KIND_ORDER = ["logic", "extension", "sequence", "default", "permission"];
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const fmtBytes = (n: number) => (n < 1024 ? `${n.toLocaleString()} bytes` : n < 2 ** 20
-  ? `${(n / 1024).toFixed(1)} KB` : `${(n / 2 ** 20).toFixed(n % 2 ** 20 ? 1 : 0)} MB`);
 
 /** The mapping JSON, or undefined for "let the server suggest one". Throws a readable SyntaxError/Error. */
 function parseMapping(text: string): unknown {
@@ -349,8 +363,9 @@ export function ScriptsTab({ canEdit }: { canEdit: boolean }) {
   const [report, setReport] = useState<ScriptReport | null>(null);
   const [mapping, setMapping] = useState("");
   const [error, setError] = useState("");
-  const [retry, setRetry] = useState<null | "upload" | "check">(null);
-  const [step, setStep] = useState("");
+  const [retry, setRetry] = useState<null | "upload" | "check" | "submit">(null);
+  const [job, setJob] = useState<Job | null>(null);
+  const [log, setLog] = useState<JobProgress["activity"]>([]);
   const [busy, setBusy] = useState(false);
   const [pasteText, setPasteText] = useState("");
   const [tables, setTables] = useState<GraphTable[]>([]);
@@ -385,12 +400,40 @@ export function ScriptsTab({ canEdit }: { canEdit: boolean }) {
       }
       if (mine !== token.current) return;
       const rep = s.report;
-      if (!rep || rep.state === "running") { setStep(PHASE_LABEL[rep?.phase ?? "queued"] ?? "Checking"); continue; }
+      if (!rep || rep.state === "running") {
+        setJob({ ...rep, kind: "check", since: rep?.stage_started ?? undefined });
+        setLog(rep?.activity ?? []);
+        continue;
+      }
       if (rep.state === "failed") {
-        setError(rep.message || "The check failed. Try again."); setRetry("check"); setStep("");
+        setError(rep.message || "The check failed. Try again."); setRetry("check"); setJob(null);
         return;
       }
-      setScript(s); setReport(rep); setStep(rep.ok ? "Ready" : "Needs changes");
+      setScript(s); setReport(rep); setLog(rep.activity ?? []); setJob(null);
+      return;
+    }
+  }, []);
+
+  /** Follow a running submit until the script is submitted or the job failed. */
+  const followSubmit = useCallback(async (id: number, mine: number) => {
+    let misses = 0;
+    for (;;) {
+      await sleep(POLL_MS);
+      if (mine !== token.current) return;
+      let s: ScriptInfo;
+      try { s = await getScript(id); misses = 0; } catch (e) {
+        if (++misses >= 10) throw e;
+        continue;
+      }
+      if (mine !== token.current) return;
+      const sub = s.report?.submit;
+      if (s.status === "submitted") { setScript(s); setLog(sub?.activity ?? []); setJob(null); return; }
+      if (sub?.state === "running") {
+        setJob({ ...sub, kind: "submit", since: sub.stage_started ?? undefined });
+        setLog(sub.activity ?? []);
+        continue;
+      }
+      setError(sub?.message || s.report?.message || "The submit did not finish. Try again."); setRetry("submit"); setJob(null);
       return;
     }
   }, []);
@@ -398,7 +441,8 @@ export function ScriptsTab({ canEdit }: { canEdit: boolean }) {
   /** Start the background check and follow it until it is done or failed. */
   const check = useCallback(async (id: number, mappingText: string, schema: string = chosenRef.current) => {
     const mine = ++token.current;
-    setBusy(true); setError(""); setRetry(null); setReport(null); setStep("Starting");
+    setBusy(true); setError(""); setRetry(null); setReport(null); setLog([]);
+    setJob({ kind: "check", phase: "queued", since: new Date().toISOString() });
     lastMapped.current = mappingText;
     try {
       await validateScriptAsync(id, parseMapping(mappingText), schema || undefined);
@@ -407,7 +451,7 @@ export function ScriptsTab({ canEdit }: { canEdit: boolean }) {
       if (mine !== token.current) return;
       setError(e instanceof SyntaxError ? `Mapping is not valid JSON: ${e.message}`
         : e instanceof Error ? e.message : "The check failed.");
-      setRetry("check"); setStep("");
+      setRetry("check"); setJob(null);
     } finally { if (mine === token.current) setBusy(false); }
   }, [follow]);
 
@@ -417,18 +461,21 @@ export function ScriptsTab({ canEdit }: { canEdit: boolean }) {
     setScript(latest);
     const rep = latest?.report;
     if (!latest || !rep) return;
-    if (rep.state === "running") {
+    const running = rep.state === "running" ? "check" : rep.submit?.state === "running" && latest.status !== "submitted" ? "submit" : null;
+    if (rep.state === "done" || (rep.state === undefined && "ok" in rep)) { setReport(rep); setLog(rep.activity ?? []); }
+    if (running) {
       const mine = ++token.current;
-      setBusy(true); setStep(PHASE_LABEL[rep.phase ?? "queued"] ?? "Checking");
-      try { await follow(latest.id, mine); } catch (e) {
-        if (mine === token.current) { setError(e instanceof Error ? e.message : "The check failed."); setRetry("check"); setStep(""); }
+      const now = running === "check" ? rep : rep.submit!;
+      setBusy(true); setJob({ ...now, kind: running, since: now.stage_started ?? undefined });
+      try { await (running === "check" ? follow : followSubmit)(latest.id, mine); } catch (e) {
+        if (mine === token.current) { setError(e instanceof Error ? e.message : "Could not read the progress."); setRetry(running); setJob(null); }
       } finally { if (mine === token.current) setBusy(false); }
-    } else if (rep.state === "done" || (rep.state === undefined && "ok" in rep)) {
-      setReport(rep); setStep(rep.ok ? "Ready" : "Needs changes");
     } else if (rep.state === "failed") {
       setError(rep.message || "The check failed. Try again."); setRetry("check");
+    } else if (rep.submit?.state === "failed" && latest.status === "validated") {
+      setError(rep.submit.message || "The submit failed. Try again."); setRetry("submit");
     }
-  }).catch(() => {}), [follow]);
+  }).catch(() => {}), [follow, followSubmit]);
   useEffect(() => { if (canEdit) void load(); }, [canEdit, load]);
 
   const sendFile = async (file: File) => {
@@ -436,18 +483,20 @@ export function ScriptsTab({ canEdit }: { canEdit: boolean }) {
     const max = limits?.max_bytes;
     if (file.size === 0) { setError("The file is empty."); setRetry(null); return; }
     if (typeof max === "number" && file.size > max) {
-      setError(`This file is ${fmtBytes(file.size)}, larger than the ${fmtBytes(max)} limit. Split it into parts, or ask an approver to raise the limit.`);
+      setError(`This file is ${fmtSize(file.size)}, larger than the ${fmtSize(max)} limit. Split it into parts, or ask an approver to raise the limit.`);
       setRetry(null);
       return;
     }
-    setBusy(true); setError(""); setRetry(null); setStep("Uploading 0%");
+    const since = new Date().toISOString();
+    const sent = (done: number, total: number) => setJob({ kind: "upload", phase: "uploading", done, total, since });
+    setBusy(true); setError(""); setRetry(null); setLog([]); sent(0, file.size);
     let r: { script_id: number; size: number };
     try {
-      r = await uploadScriptChunked(file, (done, total) => setStep(`Uploading ${Math.floor((done * 100) / Math.max(total, 1))}%`));
+      r = await uploadScriptChunked(file, sent);
     } catch (e) {
       // the previous script stays as it was, and can still be validated
       setError(e instanceof Error ? e.message : "Upload failed.");
-      setRetry("upload"); setStep(""); setBusy(false);
+      setRetry("upload"); setJob(null); setBusy(false);
       return;
     }
     setScript({ id: r.script_id, name: file.name, size: r.size, status: "uploaded", change_id: null });
@@ -458,12 +507,13 @@ export function ScriptsTab({ canEdit }: { canEdit: boolean }) {
   /** No local file? Paste the SQL text instead — same gate, same caps. */
   const paste = async () => {
     if (!pasteText.trim()) return;
-    setBusy(true); setError(""); setRetry(null); setStep("Uploading 0%");
+    setBusy(true); setError(""); setRetry(null); setLog([]);
+    setJob({ kind: "upload", phase: "uploading", since: new Date().toISOString() });
     let r: { script_id: number; size: number };
     try {
       r = await pasteScript("pasted.sql", pasteText);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Paste failed."); setStep(""); setBusy(false);
+      setError(e instanceof Error ? e.message : "Paste failed."); setJob(null); setBusy(false);
       return;
     }
     setScript({ id: r.script_id, name: "pasted.sql", size: r.size, status: "uploaded", change_id: null });
@@ -482,7 +532,8 @@ export function ScriptsTab({ canEdit }: { canEdit: boolean }) {
   }, [mapping, script, busy, submitted, check]);
 
   const tryAgain = () => {
-    if (retry === "upload" && lastFile.current) void sendFile(lastFile.current);
+    if (retry === "submit") void doSubmit();
+    else if (retry === "upload" && lastFile.current) void sendFile(lastFile.current);
     else if (script) void check(script.id, mapping);
   };
 
@@ -494,13 +545,28 @@ export function ScriptsTab({ canEdit }: { canEdit: boolean }) {
 
   const doSubmit = async () => {
     if (!script || !report?.ok) return;
-    setBusy(true); setError("");
+    const mine = ++token.current;
+    const id = script.id;
+    setBusy(true); setError(""); setRetry(null); setLog([]);
+    setJob({ kind: "submit", phase: "queued", since: new Date().toISOString() });
     try {
-      const r = await submitScript(script.id);
-      setScript({ ...script, status: "submitted", change_id: r.change_id });
+      let refused: unknown = null;
+      try {
+        const r = await submitScriptAsync(id);
+        if (r.change_id != null) { setScript({ ...script, status: "submitted", change_id: r.change_id }); setJob(null); return; }
+      } catch (e) { refused = e; }
+      if (refused) {
+        // a failed request is not a failed submit: ask the script what really happened
+        const s = await getScript(id).catch(() => null);
+        if (mine !== token.current) return;
+        if (s?.status === "submitted") { setScript(s); setJob(null); return; }
+        if (s?.report?.submit?.state !== "running") throw refused;
+      }
+      await followSubmit(id, mine);
     } catch (e) {
-      setError(e instanceof ApiError || e instanceof Error ? e.message : "Submit failed.");
-    } finally { setBusy(false); }
+      if (mine !== token.current) return;
+      setError(e instanceof Error ? e.message : "Submit failed."); setRetry("submit"); setJob(null);
+    } finally { if (mine === token.current) setBusy(false); }
   };
 
   if (!canEdit) return <p className="muted">Viewers cannot load scripts. Ask an admin for the editor role.</p>;
@@ -513,6 +579,28 @@ export function ScriptsTab({ canEdit }: { canEdit: boolean }) {
   const groups = KIND_ORDER.map((kind) => ({ kind, items: skipped.filter((x) => x.kind === kind) })).filter((g) => g.items.length);
   const hasLogic = groups.some((g) => g.kind === "logic");
 
+  const checked = report?.ok === true;
+  const active = (key: Step["key"]): Step => ({
+    key, state: "active", detail: job?.kind === "upload" ? "Uploading" : PHASE_LABEL[job?.phase ?? "queued"] ?? "Working",
+    done: job?.done, total: job?.total, count: job ? countText(job) : "", since: job?.since,
+  });
+  const rowsText = `${tableCount} ${tableCount === 1 ? "table" : "tables"}, ${rowCount.toLocaleString()} ${rowCount === 1 ? "row" : "rows"}`;
+  const steps: Step[] = [
+    job?.kind === "upload" ? active("upload")
+      : retry === "upload" ? { key: "upload", state: "failed", detail: "" }
+      : { key: "upload", state: "done", detail: script ? fmtSize(script.size) : "" },
+    job?.kind === "upload" ? { key: "check", state: "waiting", detail: "" }
+      : job?.kind === "check" ? active("check")
+      : checked || submitted ? { key: "check", state: "done", detail: report ? rowsText : "" }
+      : report || retry === "check" ? { key: "check", state: "failed", detail: "Needs changes" }
+      : { key: "check", state: "waiting", detail: "" },
+    job?.kind === "submit" ? active("submit")
+      : submitted ? { key: "submit", state: "done", detail: script?.change_id != null ? `change #${script.change_id}` : "" }
+      : retry === "submit" ? { key: "submit", state: "failed", detail: "" }
+      : { key: "submit", state: "waiting", detail: "" },
+    { key: "approval", state: submitted ? "active" : "waiting", detail: "waits for an approver" },
+  ];
+
   return (
     <div className="scripts">
       <h2>Scripts</h2>
@@ -521,6 +609,11 @@ export function ScriptsTab({ canEdit }: { canEdit: boolean }) {
         here as ready or not — nothing runs until an approver accepts it.
       </p>
 
+      {script && (
+        <p className="summary">
+          <code>{script.name}</code> · {fmtSize(script.size)} · script <code>#{script.id}</code>
+        </p>
+      )}
       <label className="drop">
         <input
           type="file"
@@ -528,9 +621,9 @@ export function ScriptsTab({ canEdit }: { canEdit: boolean }) {
           disabled={busy}
           onChange={(e) => { const f = e.target.files?.[0]; if (f) void sendFile(f); }}
         />
-        Choose a .sql file
+        {script ? "Choose another file" : "Choose a .sql file"}
       </label>
-      {typeof max === "number" && <p className="muted">Largest file: {fmtBytes(max)}.</p>}
+      {typeof max === "number" && <p className="muted">Largest file: {fmtSize(max)}.</p>}
 
       <label>
         Load into database{" "}
@@ -540,13 +633,7 @@ export function ScriptsTab({ canEdit }: { canEdit: boolean }) {
         </select>
       </label>
 
-      {script && (
-        <p>
-          <code>{script.name}</code> · script <code>#{script.id}</code> · {script.size.toLocaleString()} bytes · status: {script.status}
-          {script.change_id != null && <> · change <code>#{script.change_id}</code></>}
-        </p>
-      )}
-      {step && <p role="status" className="step">{step}</p>}
+      {(script || job) && <ScriptProgress steps={steps} activity={log} />}
 
       {error && (
         <p className="problems" role="alert">
@@ -578,7 +665,9 @@ export function ScriptsTab({ canEdit }: { canEdit: boolean }) {
       {report?.ok && (
         <div className="report">
           <p className="ready">{`Ready: ${tableCount} ${tableCount === 1 ? "table" : "tables"}, ${rowCount.toLocaleString()} ${rowCount === 1 ? "row" : "rows"}`}</p>
-          <button onClick={() => void doSubmit()} disabled={busy || submitted}>Submit for approval</button>
+          {submitted
+            ? <a className="main-action" href="/activity">{script?.change_id != null ? `View change #${script.change_id}` : "View the change"}</a>
+            : <button className="main-action" onClick={() => void doSubmit()} disabled={busy}>Submit for approval</button>}
         </div>
       )}
 
@@ -647,11 +736,11 @@ export function ScriptsTab({ canEdit }: { canEdit: boolean }) {
         </details>
       </details>
 
-      <div className="actions">
-        <button onClick={() => script && void check(script.id, mapping)} disabled={busy || !script || submitted}>
-          Validate
-        </button>
-      </div>
+      {!checked && !submitted && (
+        <div className="actions">
+          <button onClick={() => script && void check(script.id, mapping)} disabled={busy || !script}>Validate</button>
+        </div>
+      )}
 
       <details>
         <summary>…or paste the SQL here</summary>
