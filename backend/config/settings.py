@@ -67,6 +67,11 @@ DATABASES = {
     }
 }
 
+# A second connection to the same database, for job progress and heartbeats only. An approve runs inside one long
+# transaction on `default`, so a progress write on that connection stays invisible until the very end; this one
+# commits each write at once. Tests mirror it onto `default` so they see rows made inside their own transaction.
+DATABASES["progress"] = {**DATABASES["default"], "TEST": {"MIRROR": "default"}}
+
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 USE_TZ = True
 TIME_ZONE = "UTC"

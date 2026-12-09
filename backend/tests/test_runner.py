@@ -133,3 +133,28 @@ def test_live_lists_only_jobs_that_run_or_wait(spawned, kind, ed):
     c.force_login(ed)
     ids = [x["id"] for x in c.get("/api/jobs?live=1").json()["jobs"]]
     assert ids == [running.pk]
+
+
+@pytest.mark.django_db(transaction=True, databases=["default", "progress"])
+def test_progress_is_visible_from_outside_while_a_transaction_is_still_open(monkeypatch, ed):
+    """An approve runs in one long transaction: its progress must not wait for that transaction to end."""
+    from django.db import connection, connections, transaction
+    monkeypatch.setattr(service, "PROGRESS_DB", "progress")
+    seen = {}
+
+    def run(job, track):
+        with transaction.atomic():
+            track.stage("loading", total=3)
+            track.advance(3, "person")
+            seen["from_outside"] = Job.objects.using("progress").values_list("phase", "done").get(pk=job.pk)
+        return {}
+
+    monkeypatch.setattr(service, "_spawn", lambda job_id: None)
+    registry.register("held", lambda u, t, a: None, run)
+    try:
+        j = service.start(ed, "held", "change:1")
+        service.run(j.pk)
+    finally:
+        registry.unregister("held")
+        connections["progress"].close()
+    assert seen["from_outside"] == ("loading", 3)

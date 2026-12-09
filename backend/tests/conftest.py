@@ -97,3 +97,11 @@ def embed(settings, monkeypatch):
 
     monkeypatch.setattr(embedder, "embed", fake)
     return calls
+
+
+@pytest.fixture(autouse=True)
+def _job_progress_on_default_connection(monkeypatch):
+    """Job progress normally goes through its own connection so it commits at once (see settings.DATABASES);
+    that connection cannot see rows made inside a test's transaction, so ordinary tests write on `default`."""
+    from runner import service
+    monkeypatch.setattr(service, "PROGRESS_DB", "default")

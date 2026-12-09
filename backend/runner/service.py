@@ -18,6 +18,7 @@ from .models import Job
 
 MAX_RUNNING = 3
 STALE_SECONDS = 120
+PROGRESS_DB = "progress"   # its own connection: see settings.DATABASES
 BEAT_SECONDS = 5
 STOPPED = "The job stopped unexpectedly. Try again."
 LOCK = 7_001_001   # advisory lock: starting and draining decide who runs, one at a time
@@ -86,13 +87,13 @@ def _drain() -> None:
 
 
 def _write(job_id: int, data: dict) -> None:
-    Job.objects.filter(pk=job_id, state=Job.State.RUNNING).update(
+    Job.objects.using(PROGRESS_DB).filter(pk=job_id, state=Job.State.RUNNING).update(
         phase=data["phase"], done=data["done"], total=data["total"], item=data["item"],
         stage_started=data["stage_started"], activity=data["activity"], heartbeat=timezone.now())
 
 
 def _beat(job_id: int) -> None:
-    Job.objects.filter(pk=job_id, state=Job.State.RUNNING).update(heartbeat=timezone.now())
+    Job.objects.using(PROGRESS_DB).filter(pk=job_id, state=Job.State.RUNNING).update(heartbeat=timezone.now())
 
 
 @contextmanager
