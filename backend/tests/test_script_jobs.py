@@ -75,7 +75,8 @@ def test_job_runs_to_done_and_report_equals_sync(inline):
     def core(r):
         r = {k: v for k, v in r.items() if k not in ("state", "phase", "heartbeat", "job", "script_id")}
         return json.loads(json.dumps(r))
-    assert core(a.report) == core(sync)
+    job = {k: v for k, v in a.report.items() if k != "activity"}   # only a background job keeps its activity
+    assert core(job) == core(sync)
 
 
 @pytest.mark.usefixtures("master")

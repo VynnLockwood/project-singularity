@@ -502,6 +502,26 @@ export interface ScriptReport {
   gate?: { errors: string[]; truncated?: number };
   tables?: { name: string; source: string; rows: number; orphans: number; sample_orphans: { line: number; row: number; column: string; value: string; parent: string }[] }[];
   dry_run?: { ok: boolean; skipped: boolean; error: string | null; rows_loaded: Record<string, number> };
+  /** Real progress of a running check (see JobProgress); `activity` stays after it ends. */
+  done?: number;
+  total?: number | null;
+  item?: string | null;
+  stage_started?: string | null;
+  activity?: Activity[];
+  /** The background submit of this script, once one was asked for. */
+  submit?: JobProgress;
+}
+
+export interface Activity { at: string; text: string }
+export interface JobProgress {
+  state?: "running" | "done" | "failed";
+  message?: string;
+  phase?: string;
+  done?: number;
+  total?: number | null;
+  item?: string | null;
+  stage_started?: string | null;
+  activity?: Activity[];
 }
 
 export interface ScriptInfo {
@@ -542,6 +562,29 @@ export const getScriptLimits = () => call<{ max_bytes: number; chunk_bytes: numb
 const RETRIES = 3;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** One part, with XMLHttpRequest because fetch cannot say how much of a request body has been sent. */
+function putPart(url: string, part: Blob, onSent: (loaded: number) => void, signal?: AbortSignal) {
+  return new Promise<{ status: number; error?: string }>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    const abort = () => xhr.abort();
+    const end = () => signal?.removeEventListener("abort", abort);
+    xhr.open("PUT", url);
+    xhr.setRequestHeader("X-CSRFToken", csrfToken());
+    xhr.setRequestHeader("Content-Type", "application/octet-stream");
+    xhr.upload.onprogress = (e) => onSent(e.loaded);
+    xhr.onload = () => {
+      end();
+      let error: string | undefined;
+      try { error = JSON.parse(xhr.responseText).error; } catch { /* not JSON: a proxy's page */ }
+      resolve({ status: xhr.status, error });
+    };
+    xhr.onerror = () => { end(); reject(new Error("network")); };
+    xhr.onabort = () => { end(); reject(new DOMException("aborted", "AbortError")); };
+    signal?.addEventListener("abort", abort);
+    xhr.send(part);
+  });
+}
+
 /** Big files go up in parts (resumable): begin, put each part (3 retries, asking the server what it has), complete. */
 export async function uploadScriptChunked(
   file: File, onProgress: (done: number, total: number) => void, signal?: AbortSignal,
@@ -559,22 +602,20 @@ export async function uploadScriptChunked(
   const begin = await call<{ upload_id: number; chunk_bytes: number; chunks: number }>(
     "POST", "/scripts/uploads", { name: file.name, size: file.size, ...(kind ? { kind } : {}) });
   const base = `/scripts/uploads/${begin.upload_id}`;
-  onProgress(0, file.size);
+  let reported = 0;   // never goes back, also when a part is sent again
+  const report = (done: number) => { reported = Math.max(reported, Math.min(done, file.size)); onProgress(reported, file.size); };
+  report(0);
   for (let n = 0; n < begin.chunks; n++) {
     const start = n * begin.chunk_bytes;
     const part = file.slice(start, Math.min(file.size, start + begin.chunk_bytes));
     for (let attempt = 0; ; attempt++) {
       if (signal?.aborted) throw new DOMException("aborted", "AbortError");
       try {
-        const res = await fetch(`${BASE}${base}/${n}`, {
-          method: "PUT", credentials: "same-origin", signal,
-          headers: { "X-CSRFToken": csrfToken(), "Content-Type": "application/octet-stream" },
-          body: part,
-        });
-        if (res.ok) break;
-        const data = await res.json().catch(() => ({}));
-        if (res.status < 500) throw new ApiError(res.status, data.error ?? `upload failed (${res.status})`);
-        throw new Error(data.error ?? `upload failed (${res.status})`);
+        const res = await putPart(`${BASE}${base}/${n}`, part, (loaded) => report(start + loaded), signal);
+        if (res.status >= 200 && res.status < 300) break;
+        const message = res.error ?? `upload failed (${res.status})`;
+        if (res.status < 500) throw new ApiError(res.status, message);
+        throw new Error(message);
       } catch (e) {
         if (e instanceof ApiError || (e instanceof DOMException && e.name === "AbortError")) throw e;
         if (attempt >= RETRIES) throw new ApiError(0, "The connection dropped while sending the file. Try again.");
@@ -584,7 +625,7 @@ export async function uploadScriptChunked(
         if (have?.includes(n)) break;
       }
     }
-    onProgress(Math.min(file.size, start + part.size), file.size);
+    if (reported < start + part.size) report(start + part.size);
   }
   if (kind === "import") return { upload_id: begin.upload_id };
   return call("POST", `${base}/complete`, {});
@@ -600,5 +641,8 @@ export const validateScript = (id: number, mapping?: unknown, schema?: string) =
   call<ScriptReport>("POST", `/scripts/${id}/validate`, validateBody(mapping, schema));
 export const submitScript = (id: number, note = "") =>
   call<{ change_id: number }>("POST", `/scripts/${id}/submit`, { note });
+/** Starts the submit in the background; poll getScript(id) until its status is "submitted" or report.submit failed. */
+export const submitScriptAsync = (id: number, note = "") =>
+  call<{ state?: "running"; change_id?: number }>("POST", `/scripts/${id}/submit?async=1`, { note });
 export const listScripts = () => call<{ scripts: ScriptInfo[] }>("GET", "/scripts").then((r) => r.scripts);
 export const getScript = (id: number) => call<ScriptInfo>("GET", `/scripts/${id}`);

@@ -151,6 +151,7 @@ async function setup(over: Partial<Api> = {}, listed: unknown[] = []) {
     validateScriptAsync: vi.fn(async () => ({ state: "running" })),
     getScript: vi.fn(async () => ({ id: 5, name: "d.sql", size: 100, status: "validated", change_id: null, report: doneReport() })),
     submitScript: vi.fn(async () => ({ change_id: 9 })),
+    submitScriptAsync: vi.fn(async () => ({ state: "running" })),
     pasteScript: vi.fn(), uploadScript: vi.fn(), validateScript: vi.fn(),
     ...over,
   };
@@ -162,7 +163,7 @@ async function setup(over: Partial<Api> = {}, listed: unknown[] = []) {
 }
 
 const pick = (size = 100) => {
-  const input = screen.getByLabelText(/Choose a \.sql file/) as HTMLInputElement;
+  const input = screen.getByLabelText(/Choose (a \.sql|another) file/) as HTMLInputElement;
   const file = new File(["x".repeat(size)], "d.sql", { type: "text/plain" });
   fireEvent.change(input, { target: { files: [file] } });
 };
@@ -175,7 +176,7 @@ describe("ScriptsTab one-click flow", () => {
 
   it("shows the size limit before a file is chosen", async () => {
     await setup();
-    expect(await screen.findByText(/1,000 bytes|1000 bytes|1\.0 KB|1 KB/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Largest file: 1000 B/)).toBeInTheDocument();
   });
 
   it("choosing a file uploads then validates then shows Ready without another click", async () => {
@@ -241,7 +242,7 @@ describe("ScriptsTab one-click flow", () => {
       .mockResolvedValue({ id: 5, name: "d.sql", size: 100, status: "validated", change_id: null, report: doneReport() });
     await setup({ getScript });
     pick();
-    await tick();
+    await tick(1100);   // one poll
     expect(screen.getByText("Parsing")).toBeInTheDocument();
     await tick();
     expect(await screen.findByText("Ready: 2 tables, 15 rows")).toBeInTheDocument();
@@ -334,5 +335,76 @@ describe("ScriptsTab one-click flow", () => {
     pick();
     await tick(); await tick();
     expect(await screen.findByText("Ready: 2 tables, 15 rows")).toBeInTheDocument();
+  });
+
+  const row = (extra: Record<string, unknown> = {}, status = "validated", change_id: number | null = null) =>
+    ({ id: 5, name: "d.sql", size: 52_700_260, status, change_id, report: doneReport(extra) });
+  const submitClick = async () => fireEvent.click(await screen.findByRole("button", { name: /submit for approval/i }));
+
+  it("shows the size in a readable unit", async () => {
+    await setup({}, [row()]);
+    expect((await screen.findAllByText(/50\.3 MB/)).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/bytes/)).not.toBeInTheDocument();
+  });
+
+  it("follows the submit job with its counts until the script is submitted", async () => {
+    const getScript = vi.fn()
+      .mockResolvedValueOnce(row({ submit: { state: "running", phase: "checking", done: 112000, total: null, item: "person" } }))
+      .mockResolvedValue(row({ submit: { state: "done" } }, "submitted", 134));
+    const { api } = await setup({ getScript }, [row()]);
+    await submitClick();
+    await tick(1100);
+    expect(screen.getByText("112,000 rows · person")).toBeInTheDocument();
+    await tick(1100);
+    expect(await screen.findByRole("link", { name: "View change #134" })).toHaveAttribute("href", "/activity");
+    expect(api.submitScriptAsync).toHaveBeenCalledWith(5);
+    expect(screen.queryByRole("button", { name: /submit for approval/i })).not.toBeInTheDocument();
+  });
+
+  it("a 504 on submit that had gone through is not shown as an error", async () => {
+    const submitScriptAsync = vi.fn(async () => { throw new MockApiError(504, "request failed (504)"); });
+    await setup({ submitScriptAsync, getScript: vi.fn(async () => row({}, "submitted", 134)) }, [row()]);
+    await submitClick();
+    expect(await screen.findByRole("link", { name: "View change #134" })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("a real refusal is shown", async () => {
+    const submitScriptAsync = vi.fn(async () => { throw new MockApiError(409, "Two other jobs are running."); });
+    await setup({ submitScriptAsync, getScript: vi.fn(async () => row()) }, [row()]);
+    await submitClick();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Two other jobs are running.");
+  });
+
+  it("re-attaches to a submit that is running after a reload", async () => {
+    const getScript = vi.fn(async () => row({}, "submitted", 134));
+    const { api } = await setup({ getScript }, [row({ submit: { state: "running", phase: "parsing" } })]);
+    await tick(1100);
+    expect(await screen.findByRole("link", { name: "View change #134" })).toBeInTheDocument();
+    expect(api.submitScriptAsync).not.toHaveBeenCalled();
+  });
+
+  it("a failed submit shows why and can be tried again", async () => {
+    const getScript = vi.fn(async () => row({ submit: { state: "failed", message: "The submit stopped unexpectedly. Try again." } }));
+    const { api } = await setup({ getScript }, [row()]);
+    await submitClick();
+    await tick(1100);
+    expect(await screen.findByRole("alert")).toHaveTextContent("stopped unexpectedly");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await tick(1100);
+    expect(api.submitScriptAsync).toHaveBeenCalledTimes(2);
+    expect(api.validateScriptAsync).not.toHaveBeenCalled();
+  });
+
+  it("does not show the old script's change while another file is going up", async () => {
+    const uploadScriptChunked = vi.fn(() => new Promise<never>(() => {}));
+    await setup({ uploadScriptChunked }, [row({}, "submitted", 134)]);
+    await screen.findByRole("link", { name: "View change #134" });
+    pick();
+    await tick(100);
+    expect(screen.queryByRole("link", { name: /View change/ })).not.toBeInTheDocument();
+    expect(screen.queryByText("change #134")).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Ready:/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/50\.3 MB ·|d\.sql/)).not.toBeInTheDocument();
   });
 });

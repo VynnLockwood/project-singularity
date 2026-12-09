@@ -201,6 +201,7 @@ class _Piece:
     text: str
     data: _Data | None = None
     trailing: str | None = None  # text after `COPY ... FROM stdin;` on the same line (not allowed)
+    end: int = 0  # offset in the script just past this piece
 
 
 def _split(text: str, line_of: Callable[[int], int]) -> Iterator[_Piece]:
@@ -213,7 +214,7 @@ def _split(text: str, line_of: Callable[[int], int]) -> Iterator[_Piece]:
         if text[pos] == "\\":
             j = text.find("\n", pos)
             j = n if j == -1 else j
-            yield _Piece("meta", line_of(pos), text[pos:j].rstrip())
+            yield _Piece("meta", line_of(pos), text[pos:j].rstrip(), end=min(j + 1, n))
             pos = j + 1
             continue
         end = _statement_end(text, pos)
@@ -229,6 +230,7 @@ def _split(text: str, line_of: Callable[[int], int]) -> Iterator[_Piece]:
             de = m.start() if m else n
             piece.data = _Data(line_of(ds) if ds < n else line_of(n), ds, de, m is not None)
             end = m.end() if m else n
+        piece.end = end
         yield piece
         pos = end
 
@@ -1233,7 +1235,7 @@ _META_ERRORS = {"i", "ir", "include", "include_relative", "copy", "!", "gexec"}
 _META_CMD = re.compile(r"\\([A-Za-z_!]+)")
 
 
-def parse_script(text: str) -> ParsedScript:
+def parse_script(text: str, on_pos: Callable[[int, int], None] | None = None) -> ParsedScript:
     """Split and translate `text` (see module docstring). Never raises for bad SQL; see `.errors`."""
     if text.startswith("﻿"):
         text = text[1:]
@@ -1250,6 +1252,8 @@ def parse_script(text: str) -> ParsedScript:
     seen = 0
     for piece in _split(text, line_of):
         seen += 1
+        if on_pos:
+            on_pos(piece.end, len(text))
         if piece.kind == "meta":
             m = _META_CMD.match(piece.text)
             if m and m.group(1) in _META_ERRORS:
@@ -1267,6 +1271,8 @@ def parse_script(text: str) -> ParsedScript:
         if piece.data is not None and not piece.data.terminated:
             tr.out.errors.append(ScriptIssue(piece.line, _excerpt(piece.text),
                                              "COPY data is not terminated by a line containing only \\."))
+    if on_pos:
+        on_pos(len(text), len(text))
     if not seen:
         tr.out.errors.append(ScriptIssue(1, "", "no statements"))
     out = tr.finish()

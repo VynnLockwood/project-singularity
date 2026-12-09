@@ -12,6 +12,7 @@ from schema import introspect
 from . import storage, validate as validate_mod
 from .mapping import apply_mapping
 from .models import Script
+from .progress import as_progress, count_rows
 from .sqlparse import parse_script
 
 
@@ -150,50 +151,74 @@ def validate(user, script_id: int, mapping: dict | None, schema: str | None = No
     check_reach(user, script)
     if schema is not None:
         access.require(user, schema, "editor")
+    from . import jobs
+
+    if jobs._running((script.report or {}).get("submit")):
+        raise storage.ScriptError(f"script #{script.pk} is being submitted")
     return validate_mod.validate(script, mapping, schema, user=user)
 
 
-def submit(user, script_id: int, note: str = "", schema: str | None = None, *, _import_run: bool = False):
-    """Turn a validated script into a pending Change (script row locked while deciding).
+def submit(user, script_id: int, note: str = "", schema: str | None = None, *, _import_run: bool = False,
+           progress=None):
+    """Turn a validated script into a pending Change.
 
+    The slow part (reading, parsing and mapping the file) happens with nothing locked, so `progress` can be
+    written and seen; the script row is then locked, checked again and the change proposed.
     The change targets the schema the script was validated against; a different `schema` is refused.
     Import scripts (kind "import") are refused unless the import run submits them (`_import_run=True`)."""
-    from accounts import access
-
     _require_edit(user)
+    track = as_progress(progress)
+    before = _submittable(user, Script.objects.filter(pk=script_id).first(), script_id, schema, _import_run)
+    ops = _bound_ops(before, track)
+    track.stage("proposing")
     with transaction.atomic():
-        script = (Script.objects.select_for_update().filter(pk=script_id).first())
-        if script is None or (not _import_run and hidden_from(user, script)):
-            raise storage.ScriptError(NOT_FOUND.format(script_id))
-        if script.kind == "import" and not _import_run:
-            raise storage.ScriptError(IMPORT_ONLY.format(script.pk))
-        if not _import_run:
-            check_reach(user, script)   # the same reach as reading it: owner, or approver on its databases
-        if script.expires_at and script.expires_at <= timezone.now():
-            raise storage.ScriptError(f"script #{script_id} has expired")
-        if script.status != Script.Status.VALIDATED:
-            raise storage.ScriptError(
-                f"script #{script.pk} is {script.status}, not validated; validate it first")
-        validated = (script.report or {}).get("validated_schema", "master")
-        if schema is not None and schema != validated:
-            raise storage.ScriptError(
-                f"script #{script.pk} was validated for schema {validated!r}, not {schema!r}; validate it again")
-        access.require(user, validated, "editor")   # before the database is read for the ops
-        ops = _bound_ops(script)  # ScriptError when the file is missing/tampered
-
-        change = approvals_service.propose(user, ops, source="script", prompt=note, schema=validated)
+        locked = Script.objects.select_for_update().filter(pk=script_id).first()
+        script = _submittable(user, locked, script_id, schema, _import_run)
+        if (script.sha256, script.mapping, _validated_schema(script)) != (
+                before.sha256, before.mapping, _validated_schema(before)):
+            raise storage.ScriptError(f"script #{script_id} changed while it was being submitted; try again")
+        change = approvals_service.propose(user, ops, source="script", prompt=note, schema=_validated_schema(script))
         script.status = Script.Status.SUBMITTED
         script.change = change
         script.save(update_fields=["status", "change"])
         return change
 
 
-def _bound_ops(script: Script) -> list[dict]:
+def _validated_schema(script: Script) -> str:
+    return (script.report or {}).get("validated_schema", "master")
+
+
+def _submittable(user, script: Script | None, script_id: int, schema: str | None, _import_run: bool) -> Script:
+    """`script` if `user` may submit it now, else the refusal."""
+    from accounts import access
+
+    if script is None or (not _import_run and hidden_from(user, script)):
+        raise storage.ScriptError(NOT_FOUND.format(script_id))
+    if script.kind == "import" and not _import_run:
+        raise storage.ScriptError(IMPORT_ONLY.format(script.pk))
+    if not _import_run:
+        check_reach(user, script)   # the same reach as reading it: owner, or approver on its databases
+    if script.expires_at and script.expires_at <= timezone.now():
+        raise storage.ScriptError(f"script #{script_id} has expired")
+    if script.status != Script.Status.VALIDATED:
+        raise storage.ScriptError(f"script #{script.pk} is {script.status}, not validated; validate it first")
+    validated = _validated_schema(script)
+    if schema is not None and schema != validated:
+        raise storage.ScriptError(
+            f"script #{script.pk} was validated for schema {validated!r}, not {schema!r}; validate it again")
+    access.require(user, validated, "editor")   # before the database is read for the ops
+    return script
+
+
+def _bound_ops(script: Script, track) -> list[dict]:
     """The script's stored mapping -> ops bound to the stored script; reads (and checksums) the file."""
-    text = storage.read(script).decode("utf-8")
-    parsed = parse_script(text)
-    schema = (script.report or {}).get("validated_schema", "master")
-    mapped = apply_mapping(parsed, script.mapping, introspect.external_state(schema=schema))
+    track.stage("reading", total=script.size)
+    text = storage.read_text(script, on_bytes=track.advance)
+    track.stage("parsing", total=len(text.removeprefix("\ufeff").replace("\r\n", "\n")))
+    parsed = parse_script(text, on_pos=lambda done, total: track.advance(done))
+    count_rows(parsed, track, verb="Mapped")
+    track.stage("checking")
+    mapped = apply_mapping(parsed, script.mapping, introspect.external_state(schema=_validated_schema(script)))
     if mapped.issues:
         raise storage.ScriptError(f"script #{script.pk} no longer maps cleanly: {mapped.issues[0].message}")
     out = copy.deepcopy(mapped.ops)
