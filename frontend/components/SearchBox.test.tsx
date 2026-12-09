@@ -55,15 +55,48 @@ describe("SearchBox", () => {
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("search is not configured"));
   });
 
-  it("lets approvers rebuild the index and reports what happened", async () => {
+  const job = (o: Record<string, unknown> = {}) => ({
+    id: 60, kind: "reindex", target: "reindex", state: "running", error: "", phase: "embedding", done: 0, total: null, item: null,
+    stage_started: null, activity: [], result: null, created_at: "", finished_at: null, ...o,
+  });
+  async function rebuild(over: Record<string, unknown> = {}) {
     vi.resetModules();
-    const reindex = vi.fn().mockResolvedValue({ embedded: 12, unchanged: 0, removed: 0 });
-    vi.doMock("@/lib/api", async (orig) => ({ ...(await orig<typeof import("@/lib/api")>()), reindexSearch: reindex }));
+    const fns = {
+      reindexAsync: vi.fn().mockResolvedValue(job({ state: "queued", phase: "queued" })),
+      getJob: vi.fn().mockResolvedValue(job({ state: "done", phase: "saving", result: { embedded: 12, unchanged: 0, removed: 0 } })),
+      jobsFor: vi.fn().mockResolvedValue([]),
+      ...over,
+    };
+    vi.doMock("@/lib/api", async (orig) => ({ ...(await orig<typeof import("@/lib/api")>()), ...fns }));
     const { SearchBox } = await import("./SearchBox");
     render(<SearchBox canPropose canReindex onAskAssistant={vi.fn()} />);
+    return fns;
+  }
+
+  it("lets approvers rebuild the index and reports what happened", async () => {
+    const { reindexAsync } = await rebuild();
     fireEvent.click(screen.getByRole("button", { name: "Rebuild search index" }));
     await waitFor(() => expect(screen.getByText("Index rebuilt: 12 documents embedded.")).toBeInTheDocument());
-    expect(reindex).toHaveBeenCalledWith(true);
+    expect(reindexAsync).toHaveBeenCalledWith(true);
+  });
+
+  it("shows the stage and the real count while it runs, and waits for it before another rebuild", async () => {
+    await rebuild({ getJob: vi.fn().mockResolvedValue(job({ done: 96, total: 384 })) });
+    fireEvent.click(screen.getByRole("button", { name: "Rebuild search index" }));
+    expect(await screen.findByText("96 / 384 rows")).toBeInTheDocument();
+    expect(screen.getByRole("progressbar", { name: "Embedding" })).toHaveAttribute("aria-valuenow", "25");
+    expect(screen.getByRole("button", { name: "Rebuild search index" })).toBeDisabled();
+  });
+
+  it("picks up a rebuild that runs when the page opens", async () => {
+    await rebuild({ jobsFor: vi.fn().mockResolvedValue([job()]), getJob: vi.fn().mockResolvedValue(job()) });
+    expect(await screen.findByRole("list", { name: "Progress" })).toBeInTheDocument();
+  });
+
+  it("shows the message of a rebuild that failed", async () => {
+    await rebuild({ getJob: vi.fn().mockResolvedValue(job({ state: "failed", error: "the embedding service is unreachable" })) });
+    fireEvent.click(screen.getByRole("button", { name: "Rebuild search index" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("embedding service is unreachable");
   });
 
   it("hides the rebuild button from everyone else", async () => {

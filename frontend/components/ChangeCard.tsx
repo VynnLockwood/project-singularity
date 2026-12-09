@@ -1,9 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useContext, useState } from "react";
 import type { Change, Me } from "@/lib/api";
 import { canDecide, changesRoles, diffKind, warnings } from "@/lib/changes";
+import { JobsContext } from "@/lib/jobsContext";
 import { Badge, Button } from "@/components/ui";
+import { ApproveProgress } from "./ApproveProgress";
 
 interface Props {
   change: Change;
@@ -18,6 +20,8 @@ interface Props {
 /** One proposed change: diff (green added, red removed), warnings, collapsible SQL, Approve / Reject. */
 export function ChangeCard({ change, me, onDecide, deciding, busy }: Props) {
   const waiting = deciding || busy;
+  const run = useContext(JobsContext)[change.id];
+  const running = run?.job.state === "queued" || run?.job.state === "running";
   const [showSql, setShowSql] = useState(false);
   const warns = warnings(change);
   const blockers = (change.check.violations ?? []).filter((v) => v.severity === "block");
@@ -82,11 +86,14 @@ export function ChangeCard({ change, me, onDecide, deciding, busy }: Props) {
         </>
       )}
 
-      {decidable && (
+      {decidable && run && <ApproveProgress change={change} run={run} onRetry={() => onDecide!(change, "approve")} />}
+      {decidable && !running && (
         <div className="actions">
-          <Button variant="primary" icon="check" disabled={waiting} onClick={() => onDecide!(change, "approve")}>
-            {deciding ? "Applying…" : "Approve"}
-          </Button>
+          {!run && (
+            <Button variant="primary" icon="check" disabled={waiting} onClick={() => onDecide!(change, "approve")}>
+              {deciding ? "Applying…" : "Approve"}
+            </Button>
+          )}
           <Button variant="danger" disabled={waiting} onClick={() => onDecide!(change, "reject")}>
             Reject
           </Button>

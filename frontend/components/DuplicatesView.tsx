@@ -1,11 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ApiError, dismissDuplicate, getDuplicate, getGraph, listDuplicates, mergeDuplicate, reopenDuplicate, scanDuplicates,
+  ApiError, dismissDuplicate, getDuplicate, getGraph, listDuplicates, mergeDuplicate, reopenDuplicate, scanDuplicatesAsync, type ScanResult,
   type Change, type DuplicateDetail, type DuplicateSummary, type Me,
 } from "@/lib/api";
 import { show } from "@/lib/grid";
+import { isLive, useJob } from "@/lib/useJob";
+import { RunProgress, SCAN_STEPS } from "./ApproveProgress";
 
 interface Props {
   me: Me;
@@ -52,13 +54,21 @@ export function DuplicatesView({ me, refreshKey, onProposed }: Props) {
     setOpen(null);
   }, [table, load, refreshKey]);
 
-  const scan = async () => {
-    setBusy(true); setError(""); setNote("");
-    try {
-      const r = await scanDuplicates(table);
-      setNote(`Scanned ${r.scanned} records by ${r.fields.join(", ")}: ${r.groups} group(s), ${r.new} new.${r.truncated ? " Only the first records were scanned (row cap)." : ""}`);
-      await load(table);
-    } catch (e) { fail(e); } finally { setBusy(false); }
+  const scanJob = useJob(table ? `scan:master.${table}` : "");
+  const scanning = isLive(scanJob.job);
+  const reported = useRef(0);
+  useEffect(() => {
+    const done = scanJob.job;
+    if (!done || done.state !== "done" || !done.result || reported.current === done.id) return;
+    reported.current = done.id;
+    const r = done.result as unknown as ScanResult;
+    setNote(`Scanned ${r.scanned} records by ${r.fields.join(", ")}: ${r.groups} group(s), ${r.new} new.${r.truncated ? " Only the first records were scanned (row cap)." : ""}`);
+    load(table).catch(fail);
+  }, [scanJob.job, load, table]);
+
+  const scan = () => {
+    setError(""); setNote("");
+    void scanJob.start(() => scanDuplicatesAsync(table));
   };
 
   const view = async (g: DuplicateSummary) => {
@@ -96,11 +106,13 @@ export function DuplicatesView({ me, refreshKey, onProposed }: Props) {
             {tables.map((t) => <option key={t} value={t}>{t}{counts[t] ? ` (${counts[t]})` : ""}</option>)}
           </select>
         </label>
-        {canEdit && <button className="button" disabled={busy || !table} onClick={scan}>Scan for duplicates</button>}
+        {canEdit && <button className="button" disabled={busy || scanning || !table} onClick={scan}>Scan for duplicates</button>}
         <label className="small">
           <input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} /> show dismissed and merged
         </label>
       </div>
+      {scanJob.job && scanJob.job.state !== "done" && <RunProgress order={SCAN_STEPS} run={{ job: scanJob.job, lost: scanJob.lost }} />}
+      {!scanJob.job && scanJob.error && <p className="problems" role="alert">{scanJob.error}</p>}
       {note && <p className="muted small">{note}</p>}
       {error && <p className="problems" role="alert">{error}</p>}
 

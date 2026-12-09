@@ -1,7 +1,9 @@
 "use client";
 
-import { useState } from "react";
-import { ApiError, reindexSearch, searchSchema, type SearchResult } from "@/lib/api";
+import { useEffect, useRef, useState } from "react";
+import { ApiError, reindexAsync, searchSchema, type SearchResult } from "@/lib/api";
+import { isLive, useJob } from "@/lib/useJob";
+import { REINDEX_STEPS, RunProgress } from "./ApproveProgress";
 
 interface Props {
   /** Opens the chat with this text ready to send. */
@@ -37,18 +39,20 @@ export function SearchBox({ onAskAssistant, canPropose, canReindex, schema }: Pr
     }
   };
 
-  const rebuild = async () => {
-    setBusy(true);
+  const reindex = useJob(canReindex ? "reindex" : "");
+  const rebuilding = isLive(reindex.job);
+  const reported = useRef(0);
+  useEffect(() => {
+    const j = reindex.job;
+    if (!j || j.state !== "done" || !j.result || reported.current === j.id) return;
+    reported.current = j.id;
+    setNote(`Index rebuilt: ${j.result.embedded} documents embedded.`);
+  }, [reindex.job]);
+
+  const rebuild = () => {
     setError("");
     setNote("");
-    try {
-      const r = await reindexSearch(true);
-      setNote(`Index rebuilt: ${r.embedded} documents embedded.`);
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Rebuild failed.");
-    } finally {
-      setBusy(false);
-    }
+    void reindex.start(() => reindexAsync(true));
   };
 
   return (
@@ -63,8 +67,10 @@ export function SearchBox({ onAskAssistant, canPropose, canReindex, schema }: Pr
         <button className="button" type="submit" disabled={busy || !q.trim()}>Search</button>
       </form>
       {canReindex && (
-        <button className="link" onClick={rebuild} disabled={busy}>Rebuild search index</button>
+        <button className="link" onClick={rebuild} disabled={busy || rebuilding}>Rebuild search index</button>
       )}
+      {reindex.job && reindex.job.state !== "done" && <RunProgress order={REINDEX_STEPS} run={{ job: reindex.job, lost: reindex.lost }} />}
+      {!reindex.job && reindex.error && <p className="problems" role="alert">{reindex.error}</p>}
       {note && <p className="muted small">{note}</p>}
       {error && <p className="problems" role="alert">{error}</p>}
       {result && (

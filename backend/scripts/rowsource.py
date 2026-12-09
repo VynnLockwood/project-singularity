@@ -26,20 +26,35 @@ from .models import Script
 from .sqlparse import ParsedScript, parse_script
 
 
+def load_parsed(script: Script, track=None) -> ParsedScript:
+    """Read and parse a stored script. Stages "reading" and "parsing" move `track` when one is given.
+
+    Raised as ApplyError so a caller applying the script reports it like any other load problem."""
+    if track is not None:
+        track.stage("reading", total=script.size)
+    try:
+        text = storage.read_text(script, on_bytes=track.advance if track is not None else None)
+    except storage.ScriptError as exc:
+        raise ApplyError(f"script #{script.pk}: {exc}") from None
+    if track is not None:
+        track.stage("parsing", total=len(text.removeprefix("\ufeff").replace("\r\n", "\n")))
+    parsed = parse_script(text, on_pos=(lambda done, total: track.advance(done)) if track is not None else None)
+    if parsed.errors:
+        e = parsed.errors[0]
+        raise ApplyError(f"script #{script.pk} no longer parses: line {e.line}: {e.message}")
+    if track is not None:
+        track.log(f"Parsed {parsed.statements:,} statements" if parsed.statements else "Parsed the file")
+    return parsed
+
+
 def make_row_source(script: Script, parsed: ParsedScript | None = None) -> Callable[[dict], Iterator[tuple]]:
+    """Row provider for the executor. Pass `parsed` (see load_parsed) to read the file before the load starts;
+    without it the file is read at the first bulk_insert, inside the statement-timeout window."""
     cached: list[ParsedScript] = [parsed] if parsed is not None else []
 
     def load() -> ParsedScript:
         if not cached:
-            try:
-                data = storage.read(script)
-            except storage.ScriptError as exc:
-                raise ApplyError(f"script #{script.pk}: {exc}") from None
-            p = parse_script(data.decode("utf-8"))
-            if p.errors:
-                e = p.errors[0]
-                raise ApplyError(f"script #{script.pk} no longer parses: line {e.line}: {e.message}")
-            cached.append(p)
+            cached.append(load_parsed(script))
         return cached[0]
 
     def row_source(op: dict) -> Iterator[tuple]:

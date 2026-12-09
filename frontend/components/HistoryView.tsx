@@ -1,10 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, getChange, getSchemas, listChanges, revertChange, type Change, type Me } from "@/lib/api";
+import { ApiError, getChange, getSchemas, listChanges, liveJobs, revertAsync, type BackgroundJob, type Change, type Me } from "@/lib/api";
+import { followJob, isLive } from "@/lib/useJob";
+import type { Run } from "@/lib/useChanges";
 import { atLeast } from "@/lib/nav";
 import { DEFAULT_FILTERS, filtersToSearch, mergeLive, parseFilters, toApiFilters, type HistoryFilters } from "@/lib/historyFilters";
 import { Badge, Button, EmptyState, Skeleton, statusMeta, useToast } from "@/components/ui";
+import { ApproveProgress } from "./ApproveProgress";
 import { ChangeCard } from "./ChangeCard";
 
 const PAGE = 50;
@@ -58,6 +61,10 @@ export function HistoryView({ me, live, busy }: Props) {
   const [dbs, setDbs] = useState<string[]>([]);
   const request = useRef(0);
   const reverting = useRef(false);
+  /** The revert job that runs now, and the way to stop following it. */
+  const [run, setRun] = useState<{ id: number; run: Run } | null>(null);
+  const stopFollowing = useRef<() => void>(() => {});
+  useEffect(() => () => stopFollowing.current(), []);
 
   useEffect(() => { getSchemas().then((s) => setDbs(s.map((x) => x.name))).catch(() => {}); }, []);
 
@@ -92,23 +99,50 @@ export function HistoryView({ me, live, busy }: Props) {
   const visible = mergeLive(rows, live.filter((c) => !seenLive.current.has(c)), filters, me);
   const dbOptions = filters.db && !dbs.includes(filters.db) ? [...dbs, filters.db] : dbs; // a dropped database still has history
 
+  /** Follow a revert job to its end (one at a time), then say how it went and reload the list. */
+  const finishRevert = async (id: number, started: BackgroundJob) => {
+    const ended = await new Promise<BackgroundJob>((resolve) => {
+      stopFollowing.current = followJob(started.id, (job) => {
+        setRun({ id, run: { job, lost: false } });
+        if (!isLive(job)) resolve(job);
+      }, (lost) => setRun((r) => (r ? { ...r, run: { ...r.run, lost } } : r)));
+    });
+    const status = ended.result?.status;
+    if (ended.state === "failed") setRevertError(ended.error);
+    else if (status === "applied") toast.success(`Change #${id} reverted`);
+    else setRevertError(String(ended.result?.error || `The revert of change #${id} was ${status}, so nothing was undone.`));
+    setConfirming(null);
+    setReloadKey((k) => k + 1);
+  };
+
   const doRevert = async (c: Change) => {
     if (reverting.current) return;
     reverting.current = true;
     setRevertError("");
     try {
-      const r = await revertChange(c.id);
-      if (r.status === "applied") toast.success(`Change #${c.id} reverted`);
-      else setRevertError(r.error || `The revert of change #${c.id} was ${r.status}, so nothing was undone.`);
-      setConfirming(null);
-      setReloadKey((k) => k + 1);
+      await finishRevert(c.id, await revertAsync(c.id));
     } catch (e) {
       setRevertError(e instanceof ApiError ? e.message : "Could not revert this change.");
       setConfirming(null);
     } finally {
       reverting.current = false;
+      setRun(null);
     }
   };
+
+  // a revert that was running when this page opened: watch it instead of offering the button again
+  useEffect(() => {
+    let current = true;
+    liveJobs().then((jobs) => {
+      const job = jobs.find((j) => j.kind === "revert");
+      if (!current || !job || reverting.current) return;
+      reverting.current = true;
+      setRun({ id: Number(job.target.split(":")[1]), run: { job, lost: false } });
+      finishRevert(Number(job.target.split(":")[1]), job).catch(() => {}).finally(() => { reverting.current = false; setRun(null); });
+    }).catch(() => {});
+    return () => { current = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   /** The list leaves out each change's SQL; fetch it when a row is opened. */
   const loadDetail = (c: Change) => {
@@ -178,7 +212,8 @@ export function HistoryView({ me, live, busy }: Props) {
                 {expanded && (
                   <div className="history-detail">
                     <ChangeCard change={{ ...c, sql: c.sql ?? details[c.id]?.sql, operations: c.operations ?? details[c.id]?.operations }} me={me} busy={busy} />
-                    {canRevert(c, visible, me) && (confirming === c.id ? (
+                    {run?.id === c.id && <ApproveProgress change={{ ...c, source: "revert" }} run={run.run} />}
+                    {run?.id !== c.id && canRevert(c, visible, me) && (confirming === c.id ? (
                       <p className="actions">
                         <span>Revert change #{c.id}?</span>
                         <Button variant="danger" onClick={() => doRevert(c)}>Yes, revert</Button>

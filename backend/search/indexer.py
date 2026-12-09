@@ -10,6 +10,7 @@ from psycopg import sql
 from config.siconfig import get_config
 from schema import introspect, roles
 from schema.conn import ro_connection
+from scripts.progress import as_progress
 
 from . import embedder
 from .models import DIMENSIONS, SchemaEmbedding
@@ -79,25 +80,36 @@ def build_docs(schema: str | None = None) -> list[dict]:
     return docs
 
 
-def reindex(*, rebuild: bool = False) -> dict:
-    """Embed new or changed documents, drop ones whose table/column is gone. Safe to run concurrently (serialised)."""
+def reindex(*, rebuild: bool = False, progress=None) -> dict:
+    """Embed new or changed documents, drop ones whose table/column is gone. Safe to run concurrently (serialised).
+
+    `progress` (see scripts.progress) follows the stages: reading, embedding (by document) and saving."""
+    track = as_progress(progress)
     with _lock:
+        track.stage("reading")
         docs = build_docs()
         for d in docs:
             d["hash"] = hashlib.sha256(d["content"].encode()).hexdigest()
         existing = {(e.schema, e.kind, e.table_name, e.column_name): e for e in SchemaEmbedding.objects.all()}
         todo = [d for d in docs if rebuild or (d["schema"], d["kind"], d["table"], d["column"]) not in existing
                 or existing[(d["schema"], d["kind"], d["table"], d["column"])].content_hash != d["hash"]]
-        vectors = embedder.embed([d["content"] for d in todo], "passage") if todo else []
+        track.stage("embedding", total=len(todo))
+        vectors = []
+        for i in range(0, len(todo), embedder.BATCH):
+            vectors += embedder.embed([d["content"] for d in todo[i:i + embedder.BATCH]], "passage")
+            track.advance(len(vectors))
+        track.log(f"Embedded {len(vectors):,} {'document' if len(vectors) == 1 else 'documents'}")
         for v in vectors:
             if len(v) != DIMENSIONS:
                 raise embedder.SearchError(f"the embedding model returned {len(v)} dimensions, expected {DIMENSIONS}")
         live = {(d["schema"], d["kind"], d["table"], d["column"]) for d in docs}
+        track.stage("saving", total=len(todo))
         with transaction.atomic():
-            for d, v in zip(todo, vectors):
+            for n, (d, v) in enumerate(zip(todo, vectors), 1):
                 SchemaEmbedding.objects.update_or_create(
                     schema=d["schema"], kind=d["kind"], table_name=d["table"], column_name=d["column"],
                     defaults={"content": d["content"], "content_hash": d["hash"], "embedding": v})
+                track.advance(n)
             gone = [e.pk for k, e in existing.items() if k not in live]
             SchemaEmbedding.objects.filter(pk__in=gone).delete()
         return {"embedded": len(todo), "unchanged": len(docs) - len(todo), "removed": len(gone)}

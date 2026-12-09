@@ -24,6 +24,7 @@ from config.siconfig import get_config
 from gate import check, operations
 from schema import executor, introspect
 from schema.backup import BackupError, backup_schema
+from scripts.progress import as_progress
 from settings_app import services as rule_service
 
 from . import config_ops, rawsql
@@ -390,16 +391,22 @@ def _view_reach(user, ops, schema: str) -> None:
     _refuse_reach(user, isolation.view_queries(ops), schema)
 
 
-def _script_row_source(change: Change):
-    """Row provider for a script-sourced change; None for every other source (lazy import: no cycle)."""
+def _script_row_source(change: Change, track=None):
+    """Row provider for a script-sourced change; None for every other source (lazy import: no cycle).
+
+    The script is read and parsed here, up front, and its rows are counted into `track` while they load."""
     if change.source != "script":
         return None
     from scripts.models import Script
-    from scripts.rowsource import make_row_source
+    from scripts.progress import count_rows
+    from scripts.rowsource import load_parsed, make_row_source
     script = Script.objects.filter(change_id=change.pk).first()
     if script is None:
         raise executor.ApplyError(f"change #{change.pk} is script-sourced but has no script")
-    return make_row_source(script)
+    track = as_progress(track)
+    parsed = load_parsed(script, track)
+    count_rows(parsed, track, verb="Loaded", log_phase="loading")
+    return make_row_source(script, parsed=parsed)
 
 
 def _get_for_update(change_id: int) -> Change:
@@ -409,17 +416,41 @@ def _get_for_update(change_id: int) -> Change:
     return change
 
 
-def approve(user, change_id: int) -> Change:
-    """Approve and apply. Returns the change: check `.status` (applied | failed | stale)."""
+def _check_can_approve(user, change: Change) -> None:
+    if not can_see(user, change):
+        raise ChangeError("not_found", f"change #{change.pk} does not exist")
+    if change.status != Change.Status.PENDING:
+        raise ChangeError("bad_state", f"change #{change.pk} is {change.status}, not pending")
+    if not can_decide(user, change):
+        raise ChangeError("forbidden", "you cannot approve this change")
+
+
+def preflight_approve(user, change_id: int) -> None:
+    """The permission and state checks of `approve`, without locking or applying (the request side of a job)."""
+    change = Change.objects.filter(pk=change_id).first()
+    if change is None:
+        raise ChangeError("not_found", f"change #{change_id} does not exist")
+    _check_can_approve(user, change)
+
+
+def _refuse_while_approving(change_id: int) -> None:
+    from runner import service as runner
+    if runner.is_live("approve", f"change:{change_id}"):
+        raise ChangeError("bad_state", f"change #{change_id} is being approved")
+
+
+def approve(user, change_id: int, progress=None) -> Change:
+    """Approve and apply. Returns the change: check `.status` (applied | failed | stale).
+
+    `progress` is the running job's Progress: only the approve job passes one, so a call without it is refused
+    while that job runs (two applies of one change)."""
     cfg = get_config()
+    track = as_progress(progress)
+    if progress is None:
+        _refuse_while_approving(change_id)
     with transaction.atomic():
         change = _get_for_update(change_id)
-        if not can_see(user, change):
-            raise ChangeError("not_found", f"change #{change_id} does not exist")
-        if change.status != Change.Status.PENDING:
-            raise ChangeError("bad_state", f"change #{change.pk} is {change.status}, not pending")
-        if not can_decide(user, change):
-            raise ChangeError("forbidden", "you cannot approve this change")
+        _check_can_approve(user, change)
 
         if change.kind == "config":
             return _apply_config(change, user)
@@ -456,25 +487,34 @@ def approve(user, change_id: int) -> Change:
                         to_back_up += [o["from_schema"], o["to_schema"]]
             else:
                 to_back_up = [change.schema]
-            for name in to_back_up:
+            track.stage("backup", total=len(to_back_up))
+            for n, name in enumerate(to_back_up, 1):
                 try:
                     path = backup_schema(name, f"change-{change.pk}", cfg["backups"]["retentionDays"])
                 except BackupError as exc:
                     return _fail(change, user, f"backup failed, nothing was changed: {exc}")
                 record(user, "backup.created", target=path.name, details={"schema": name})
+                track.log(f"Backed up {name}")
+                track.advance(n, name)
 
         # a revert or a script load may touch as many rows as the script inserted, so they use the script cap
         max_rows = cfg["limits"]["maxRowsPerDataOp"]
         if is_revert or change.source == "script":
             max_rows = max(max_rows, cfg["limits"]["maxScriptRows"])
         try:
+            # the file is read and parsed before the load connection opens: parsing is not load time
+            row_source = _script_row_source(change, track)
+            loading = sum(o.get("expected_rows") or 0 for o in change.operations if o.get("op") == "bulk_insert") or None
+            track.stage("loading", total=loading)
             result = executor.execute(
                 change.operations, state, change.requester.email, max_rows=max_rows,
                 rules=rule_service.active_rules(),
-                row_source=_script_row_source(change), schema=change.schema,
+                row_source=row_source, schema=change.schema,
             )
         except executor.ApplyError as exc:
             return _fail(change, user, str(exc))
+        if loading:
+            track.advance(loading)
 
         change.status = Change.Status.APPLIED
         change.applied_at = timezone.now()
@@ -628,6 +668,7 @@ def _fail(change: Change, user, message: str) -> Change:
 
 
 def reject(user, change_id: int, note: str = "") -> Change:
+    _refuse_while_approving(change_id)
     with transaction.atomic():
         change = _get_for_update(change_id)
         if not can_see(user, change):
@@ -647,6 +688,7 @@ def reject(user, change_id: int, note: str = "") -> Change:
 
 def recheck(user, change_id: int) -> Change:
     """Run the gate again on the original operations (after a stale result or a rules change)."""
+    _refuse_while_approving(change_id)
     with transaction.atomic():
         change = _get_for_update(change_id)
         if change.status not in (Change.Status.STALE, Change.Status.PENDING, Change.Status.REJECTED):
@@ -694,8 +736,8 @@ def access_checker(user):
     return access.level_checker(user)
 
 
-def revert(user, change_id: int) -> Change:
-    """Undo an applied change by applying its stored reverse operations (approvers only; admins for role changes)."""
+def _check_can_revert(user, change_id: int) -> tuple[Change, Change | None]:
+    """The checks of `revert`. Returns the change and the revert a stopped try left pending (to approve again)."""
     if not user.can_approve:
         raise ChangeError("forbidden", "only approvers can revert changes")
     orig = _get_visible(user, change_id)
@@ -707,21 +749,42 @@ def revert(user, change_id: int) -> Change:
         raise ChangeError("bad_state", f"change #{orig.pk} is {orig.status}, only applied changes can be reverted")
     if orig.reverse_operations is None:
         raise ChangeError("bad_state", f"change #{orig.pk} cannot be undone automatically (it dropped something)")
-    if Change.objects.filter(reverts=orig).exclude(status__in=[Change.Status.REJECTED, Change.Status.FAILED]).exists():
+    others = Change.objects.filter(reverts=orig).exclude(status__in=[Change.Status.REJECTED, Change.Status.FAILED])
+    left = others.filter(status=Change.Status.PENDING, requester=user).first()   # proposed, then the process stopped
+    if others.exclude(pk=left.pk if left else None).exists():
         raise ChangeError("bad_state", f"change #{orig.pk} was already reverted or has a revert pending")
     if orig.kind == "config" and (_changes_roles(orig) or _has_role_op(orig.reverse_operations)) \
             and not (user.is_active and user.can_admin):
         # checked before the revert is proposed, so a refused revert leaves no pending change behind
         raise ChangeError("forbidden", "only an admin can revert a role change")
+    return orig, left
 
-    if orig.kind == "config":
+
+def preflight_revert(user, change_id: int) -> None:
+    """The checks of `revert` without doing it (the request side of a job)."""
+    _check_can_revert(user, change_id)
+
+
+def revert(user, change_id: int, progress=None) -> Change:
+    """Undo an applied change by applying its stored reverse operations (approvers only; admins for role changes).
+
+    Only the revert job passes `progress`, so a call without it is refused while that job runs."""
+    if progress is None:
+        from runner import service as runner
+        if runner.is_live("revert", f"change:{change_id}"):
+            raise ChangeError("bad_state", f"change #{change_id} is being reverted")
+    orig, left = _check_can_revert(user, change_id)
+
+    if left is not None:
+        rev = left
+    elif orig.kind == "config":
         rev = propose_config(user, orig.reverse_operations, source="revert", prompt=f"Revert change #{orig.pk}", reverts=orig)
     else:
         rev = propose(user, orig.reverse_operations, source="revert", prompt=f"Revert change #{orig.pk}",
                       reverts=orig, schema=orig.schema)
     if rev.status != Change.Status.PENDING:
         return rev
-    rev = approve(user, rev.pk)  # an approver may approve their own change
+    rev = approve(user, rev.pk, progress=progress)  # an approver may approve their own change
     if rev.status == Change.Status.APPLIED:
         record(user, "change.reverted", target=f"#{orig.pk}", details={"by": f"#{rev.pk}"})
     return rev

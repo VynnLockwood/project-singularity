@@ -9,12 +9,21 @@ import { HistoryView } from "./HistoryView";
 vi.mock("@/lib/api", async (orig) => ({
   ...(await orig<typeof import("@/lib/api")>()),
   listChanges: vi.fn(),
-  revertChange: vi.fn(),
+  revertAsync: vi.fn(),
+  getJob: vi.fn(),
+  liveJobs: vi.fn(async () => []),
   getChange: vi.fn(),
   getSchemas: vi.fn(async () => [{ name: "master", tables: 1, comment: null }, { name: "sales", tables: 1, comment: null }]),
 }));
 const listChanges = vi.mocked(api.listChanges);
-const revertChange = vi.mocked(api.revertChange);
+const revertAsync = vi.mocked(api.revertAsync);
+const getJob = vi.mocked(api.getJob);
+
+const job = (over: Partial<api.BackgroundJob> = {}): api.BackgroundJob => ({
+  id: 90, kind: "revert", target: "change:3", state: "queued", error: "", phase: "queued", done: 0, total: null, item: null,
+  stage_started: null, activity: [], result: null, created_at: "", finished_at: null, ...over,
+});
+const reverted = (result: Record<string, unknown> = { status: "applied", change: 4 }) => job({ state: "done", phase: "loading", result });
 const getChange = vi.mocked(api.getChange);
 
 const me = (role: Me["role"] = "approver"): Me => ({ id: 1, email: "ap@x.com", name: "", role, active: true });
@@ -200,33 +209,72 @@ describe("HistoryView revert", () => {
 
   it("asks first, sends one request even when confirmed twice, then reloads", async () => {
     await open("approver", [applied(3)]);
-    revertChange.mockResolvedValue(applied(4, { reverts: 3 }));
+    revertAsync.mockResolvedValue(job());
+    getJob.mockResolvedValue(reverted());
     fireEvent.click(screen.getByRole("button", { name: /Revert/ }));
     expect(screen.getByText("Revert change #3?")).toBeInTheDocument();
-    expect(revertChange).not.toHaveBeenCalled();
+    expect(revertAsync).not.toHaveBeenCalled();
     const yes = screen.getByRole("button", { name: "Yes, revert" });
     fireEvent.click(yes);
     fireEvent.click(yes);
     await waitFor(() => expect(listChanges).toHaveBeenCalledTimes(2));
-    expect(revertChange).toHaveBeenCalledTimes(1);
-    expect(revertChange).toHaveBeenCalledWith(3);
+    expect(revertAsync).toHaveBeenCalledTimes(1);
+    expect(revertAsync).toHaveBeenCalledWith(3);
   });
 
   it("can be cancelled", async () => {
     await open("approver", [applied(3)]);
     fireEvent.click(screen.getByRole("button", { name: /Revert/ }));
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(revertChange).not.toHaveBeenCalled();
+    expect(revertAsync).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: /Revert/ })).toBeInTheDocument();
   });
 
   it("shows the server's refusal and keeps the row", async () => {
     await open("approver", [applied(3)]);
-    revertChange.mockRejectedValue(new api.ApiError(409, "change #3 was already reverted"));
+    revertAsync.mockRejectedValue(new api.ApiError(409, "change #3 was already reverted"));
     fireEvent.click(screen.getByRole("button", { name: /Revert/ }));
     fireEvent.click(screen.getByRole("button", { name: "Yes, revert" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("already reverted");
     expect(screen.getByText("prompt 3")).toBeInTheDocument();
+  });
+});
+
+describe("HistoryView revert progress", () => {
+  const start = async () => {
+    listChanges.mockResolvedValue(page([applied(3)]));
+    render(<ToastProvider><HistoryView me={me()} live={[]} /></ToastProvider>);
+    fireEvent.click((await screen.findByText("prompt 3")).closest("button")!);
+    fireEvent.click(screen.getByRole("button", { name: /Revert/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Yes, revert" }));
+  };
+
+  it("shows the steps and the real row count while the revert runs, without the revert button", async () => {
+    revertAsync.mockResolvedValue(job());
+    getJob.mockResolvedValue(job({ state: "running", phase: "loading", done: 300, total: 1200, item: "users" }));
+    await start();
+    expect(await screen.findByText("300 / 1,200 rows · users")).toBeInTheDocument();
+    expect(screen.getByRole("progressbar", { name: "Applying" })).toHaveAttribute("aria-valuenow", "25");
+    expect(screen.queryByRole("button", { name: /Revert/ })).toBeNull();
+  });
+
+  it("picks a revert that already runs back up after a page reload", async () => {
+    vi.mocked(api.liveJobs).mockResolvedValueOnce([job({ state: "running", phase: "loading", done: 300, total: 1200, item: "users" })]);
+    getJob.mockResolvedValue(job({ state: "running", phase: "loading", done: 300, total: 1200, item: "users" }));
+    listChanges.mockResolvedValue(page([applied(3)]));
+    render(<ToastProvider><HistoryView me={me()} live={[]} /></ToastProvider>);
+    fireEvent.click((await screen.findByText("prompt 3")).closest("button")!);
+    expect(await screen.findByText("300 / 1,200 rows · users")).toBeInTheDocument();
+    expect(revertAsync).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: /Revert/ })).toBeNull();
+  });
+
+  it("shows the message of a revert job that failed", async () => {
+    revertAsync.mockResolvedValue(job());
+    getJob.mockResolvedValue(job({ state: "failed", error: "The job stopped before it finished." }));
+    await start();
+    expect((await screen.findAllByRole("alert")).map((a) => a.textContent).join(" ")).toContain("The job stopped before it finished.");
+    expect(screen.getByRole("button", { name: /Revert/ })).toBeInTheDocument();
   });
 });
 
@@ -244,7 +292,8 @@ describe("HistoryView review fixes", () => {
     listChanges.mockResolvedValue(page([applied(3)]));
     render(<ToastProvider><HistoryView me={me()} live={[]} /></ToastProvider>);
     fireEvent.click((await screen.findByText("prompt 3")).closest("button")!);
-    revertChange.mockResolvedValue(applied(4, { status: "rejected", error: "blocked by a rule", reverts: 3 }));
+    revertAsync.mockResolvedValue(job());
+    getJob.mockResolvedValue(reverted({ status: "rejected", error: "blocked by a rule", change: 4 }));
     fireEvent.click(screen.getByRole("button", { name: /Revert/ }));
     fireEvent.click(screen.getByRole("button", { name: "Yes, revert" }));
     expect(await screen.findByText(/blocked by a rule/)).toBeInTheDocument();

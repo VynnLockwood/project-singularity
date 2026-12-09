@@ -29,6 +29,7 @@ import { SpinningSky } from "./SpinningSky";
 import { TopBar } from "./TopBar";
 import { UsersView } from "./UsersView";
 import { atLeast } from "@/lib/nav";
+import { JobsContext } from "@/lib/jobsContext";
 
 interface Props { me: Me; onLogout: () => void }
 
@@ -93,10 +94,12 @@ function Shell({ me, onLogout }: Props) {
   const configWaiting = live.filter((c) => c.kind === "config" && c.status === "pending").length;
   const configApplied = live.filter((c) => c.kind === "config" && c.status === "applied").length;
   const appliedCount = live.filter((c) => c.status === "applied").length;
-  const busy = deciding !== null;
+  // an approve that runs as a job does not hold up deciding other changes: its own card shows it
+  const busy = deciding !== null && !changes.jobs[deciding];
   const view = route.view;
 
   return (
+    <JobsContext.Provider value={changes.jobs}>
     <div className="shell" data-tray={trayOpen ? "open" : "closed"}>
       <a className="shell-skip" href="#content">Skip to content</a>
       <SpinningSky />
@@ -157,5 +160,6 @@ function Shell({ me, onLogout }: Props) {
       <CommandPalette me={me} open={paletteOpen} onClose={closePalette} navigate={navigate} refreshKey={schemaKey} onLogout={onLogout} />
       <ReviewTray me={me} changes={mine} open={trayOpen} onClose={() => setTrayOpen(false)} onDecide={changes.decide} deciding={deciding} />
     </div>
+    </JobsContext.Provider>
   );
 }

@@ -4,7 +4,9 @@ import { useEffect, useState } from "react";
 import type { Activity } from "@/lib/api";
 
 export interface Step {
-  key: "upload" | "check" | "submit" | "approval";
+  key: string;
+  /** Shown instead of the standard title of `key`. */
+  title?: string;
   state: "waiting" | "active" | "done" | "failed";
   detail: string;
   /** Real counts of the active step. Without a `total` there is no percentage. */
@@ -14,7 +16,7 @@ export interface Step {
   since?: string | null;
 }
 
-const TITLE = { upload: "Upload", check: "Check", submit: "Submit", approval: "Approval" };
+const TITLE: Record<string, string> = { upload: "Upload", check: "Check", submit: "Submit", approval: "Approval" };
 const MARK = { waiting: "○", active: "●", done: "✓", failed: "✕" };
 
 function Elapsed({ since }: { since: string }) {
@@ -34,11 +36,11 @@ export function ScriptProgress({ steps, activity = [] }: { steps: Step[]; activi
           return (
             <li key={s.key} data-state={s.state} aria-current={s.state === "active" ? "step" : undefined}>
               <span className="mark" aria-hidden="true">{MARK[s.state]}</span>
-              <span className="title">{TITLE[s.key]}</span>
+              <span className="title">{s.title ?? TITLE[s.key] ?? s.key}</span>
               <span className="detail" role={s.state === "active" ? "status" : undefined}>{s.detail}</span>
               {s.state === "active" && s.key !== "approval" && (
                 <div className="meter">
-                  <div role="progressbar" aria-label={TITLE[s.key]} className={pct === null ? "bar unknown" : "bar"}
+                  <div role="progressbar" aria-label={s.title ?? TITLE[s.key] ?? s.key} className={pct === null ? "bar unknown" : "bar"}
                     {...(pct === null ? {} : { "aria-valuenow": pct, "aria-valuemin": 0, "aria-valuemax": 100 })}>
                     <span style={pct === null ? undefined : { width: `${pct}%` }} />
                   </div>

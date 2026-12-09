@@ -172,9 +172,39 @@ export const listChanges = (f: ChangeFilters, limit: number) => {
 };
 /** One change with its operations and SQL (the list leaves them out). */
 export const getChange = (id: number) => call<Change>("GET", `/changes/${id}`);
-export const revertChange = (id: number) => call<Change>("POST", `/changes/${id}/revert`, {});
 export const decide = (id: number, action: "approve" | "reject", note = "") =>
   call<Change>("POST", `/changes/${id}/${action}`, note ? { note } : {});
+
+// ---- background jobs ----------------------------------------------------------
+
+/** A long action running in the background: poll `getJob(id)` until `state` is done or failed. */
+export interface BackgroundJob {
+  id: number;
+  kind: string;
+  /** What it works on, e.g. "change:135". One live job per target. */
+  target: string;
+  state: "queued" | "running" | "done" | "failed";
+  error: string;
+  phase: string;
+  done: number;
+  total: number | null;
+  item: string | null;
+  stage_started: string | null;
+  activity: Activity[];
+  result: Record<string, unknown> | null;
+  created_at: string;
+  finished_at: string | null;
+}
+export const getJob = (id: number) => call<BackgroundJob>("GET", `/jobs/${id}`);
+/** Jobs of one target, newest first. */
+export const jobsFor = (target: string) =>
+  call<{ jobs: BackgroundJob[] }>("GET", `/jobs?target=${encodeURIComponent(target)}`).then((r) => r.jobs ?? []);
+/** Jobs that run or wait now (the ones to re-attach to after a reload). */
+export const liveJobs = () => call<{ jobs: BackgroundJob[] }>("GET", "/jobs?live=1").then((r) => r.jobs ?? []);
+/** Starts the approve in the background (202 with the job; a second call returns the same job). */
+/** Starts the revert in the background (202 with the job; a second call returns the same job). */
+export const revertAsync = (id: number) => call<BackgroundJob>("POST", `/changes/${id}/revert?async=1`, {});
+export const approveAsync = (id: number) => call<BackgroundJob>("POST", `/changes/${id}/approve?async=1`, {});
 
 // ---- chat ---------------------------------------------------------------------
 
@@ -301,8 +331,8 @@ export interface SearchResult {
 }
 export const searchSchema = (q: string, schema: string = DEFAULT_SCHEMA) =>
   call<SearchResult>("GET", withSchema(`/search?q=${encodeURIComponent(q)}`, schema));
-export const reindexSearch = (rebuild = false) =>
-  call<{ embedded: number; unchanged: number; removed: number }>("POST", "/search/reindex", { rebuild });
+/** Starts the reindex in the background; its job ends with {embedded, unchanged, removed} in `result`. */
+export const reindexAsync = (rebuild = false) => call<BackgroundJob>("POST", "/search/reindex?async=1", { rebuild });
 
 // ---- grid ---------------------------------------------------------------------
 
@@ -388,8 +418,9 @@ export const listDuplicates = (table?: string) =>
   call<{ groups: DuplicateSummary[]; tables: Record<string, number> }>(
     "GET", `/duplicates${table ? `?table=${encodeURIComponent(table)}` : ""}`);
 export const getDuplicate = (id: number) => call<DuplicateDetail>("GET", `/duplicates/${id}`);
-export const scanDuplicates = (table: string, threshold?: number) =>
-  call<ScanResult>("POST", "/duplicates/scan", threshold === undefined ? { table } : { table, threshold });
+/** Starts the scan in the background; its job ends with a ScanResult in `result`. */
+export const scanDuplicatesAsync = (table: string, threshold?: number) =>
+  call<BackgroundJob>("POST", "/duplicates/scan?async=1", threshold === undefined ? { table } : { table, threshold });
 export const dismissDuplicate = (id: number) => call<DuplicateSummary>("POST", `/duplicates/${id}/dismiss`, {});
 export const reopenDuplicate = (id: number) => call<DuplicateSummary>("POST", `/duplicates/${id}/reopen`, {});
 export const mergeDuplicate = (id: number, survivorId: number) =>

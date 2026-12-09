@@ -55,6 +55,8 @@ USERS = ("inviting people and changing roles is a person's decision; an AI clien
          "(an admin's client manages database grants with get_user_access and set_user_access)")
 
 WEB_ONLY = {
+    "api/jobs": "progress of a page-started background job: MCP tools run the same work in the request and read the result",
+    "api/jobs/<int:job_id>": "progress of a page-started background job: MCP tools run the same work in the request and read the result",
     "api/health": "liveness probe for the gateway, not a database task",
     "api/csrf": "browser session: CSRF token",
     "api/me": "browser session: who is signed in",
