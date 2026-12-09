@@ -139,7 +139,7 @@ describe("Database tab flow", () => {
     await waitFor(() => expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(/^crm$/));
     fireEvent.click(screen.getByRole("button", { name: "Download SQL" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Column type not supported");
-    expect(String((fetchMock.mock.calls[0] as unknown[])[0])).toMatch(/\/schema\/export\?schema=crm&data=0$/);
+    expect(String((fetchMock.mock.calls.find((c) => String((c as unknown[])[0]).includes("/schema/export")) as unknown[])[0])).toMatch(/\/schema\/export\?schema=crm&data=0$/);
   });
 
   it("viewer sees the same screens with no write buttons, including empty states", async () => {

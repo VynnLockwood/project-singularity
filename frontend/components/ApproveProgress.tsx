@@ -12,9 +12,10 @@ export type Order = [string, string][];
 const FILE_STEPS: Order = [["backup", "Backup"], ["reading", "Reading the file"], ["parsing", "Parsing"], ["loading", "Loading rows"]];
 const PLAIN_STEPS: Order = [["backup", "Backup"], ["loading", "Applying"]];
 export const SCAN_STEPS: Order = [["reading", "Reading records"], ["comparing", "Comparing"], ["saving", "Saving groups"]];
+export const REINDEX_STEPS: Order = [["reading", "Reading the schema"], ["embedding", "Embedding"], ["saving", "Saving"]];
 
 const DETAIL: Record<string, string> = {
-  queued: "Starting", backup: "Backing up", reading: "Reading", parsing: "Parsing", loading: "Loading", comparing: "Comparing", saving: "Saving",
+  queued: "Starting", backup: "Backing up", reading: "Reading", parsing: "Parsing", loading: "Loading", comparing: "Comparing", embedding: "Embedding", saving: "Saving",
 };
 
 /** What the counts of the running step say, in words. `bytes` names the phases that count bytes of a file;

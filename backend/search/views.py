@@ -2,6 +2,7 @@ from django.http import JsonResponse
 
 from accounts.api import endpoint, error
 from audit.models import record
+from runner import service as runner
 from schema.http import schema_param, unknown_schema_is_400
 
 from . import indexer, service
@@ -25,8 +26,16 @@ def search(request):
 
 @endpoint("POST", min_role="approver")
 def reindex(request):
+    rebuild = bool(request.json.get("rebuild"))
+    if request.GET.get("async") == "1":
+        # embedding every table and column takes longer than one request may: the page follows /api/jobs/<id>
+        try:
+            job = runner.start(request.user, "reindex", "reindex", rebuild=rebuild)
+        except SearchError as exc:
+            return error(str(exc), 503)
+        return JsonResponse(runner.view(job), status=202)
     try:
-        result = indexer.reindex(rebuild=bool(request.json.get("rebuild")))
+        result = indexer.reindex(rebuild=rebuild)
     except SearchError as exc:
         return error(str(exc), 503)
     record(request.user, "search.reindexed", details=result)

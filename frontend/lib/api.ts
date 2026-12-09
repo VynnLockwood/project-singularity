@@ -331,8 +331,8 @@ export interface SearchResult {
 }
 export const searchSchema = (q: string, schema: string = DEFAULT_SCHEMA) =>
   call<SearchResult>("GET", withSchema(`/search?q=${encodeURIComponent(q)}`, schema));
-export const reindexSearch = (rebuild = false) =>
-  call<{ embedded: number; unchanged: number; removed: number }>("POST", "/search/reindex", { rebuild });
+/** Starts the reindex in the background; its job ends with {embedded, unchanged, removed} in `result`. */
+export const reindexAsync = (rebuild = false) => call<BackgroundJob>("POST", "/search/reindex?async=1", { rebuild });
 
 // ---- grid ---------------------------------------------------------------------
 
