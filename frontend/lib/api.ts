@@ -172,7 +172,6 @@ export const listChanges = (f: ChangeFilters, limit: number) => {
 };
 /** One change with its operations and SQL (the list leaves them out). */
 export const getChange = (id: number) => call<Change>("GET", `/changes/${id}`);
-export const revertChange = (id: number) => call<Change>("POST", `/changes/${id}/revert`, {});
 export const decide = (id: number, action: "approve" | "reject", note = "") =>
   call<Change>("POST", `/changes/${id}/${action}`, note ? { note } : {});
 
@@ -203,6 +202,8 @@ export const jobsFor = (target: string) =>
 /** Jobs that run or wait now (the ones to re-attach to after a reload). */
 export const liveJobs = () => call<{ jobs: BackgroundJob[] }>("GET", "/jobs?live=1").then((r) => r.jobs ?? []);
 /** Starts the approve in the background (202 with the job; a second call returns the same job). */
+/** Starts the revert in the background (202 with the job; a second call returns the same job). */
+export const revertAsync = (id: number) => call<BackgroundJob>("POST", `/changes/${id}/revert?async=1`, {});
 export const approveAsync = (id: number) => call<BackgroundJob>("POST", `/changes/${id}/approve?async=1`, {});
 
 // ---- chat ---------------------------------------------------------------------

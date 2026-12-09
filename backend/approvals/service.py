@@ -736,8 +736,8 @@ def access_checker(user):
     return access.level_checker(user)
 
 
-def revert(user, change_id: int) -> Change:
-    """Undo an applied change by applying its stored reverse operations (approvers only; admins for role changes)."""
+def _check_can_revert(user, change_id: int) -> tuple[Change, Change | None]:
+    """The checks of `revert`. Returns the change and the revert a stopped try left pending (to approve again)."""
     if not user.can_approve:
         raise ChangeError("forbidden", "only approvers can revert changes")
     orig = _get_visible(user, change_id)
@@ -749,21 +749,42 @@ def revert(user, change_id: int) -> Change:
         raise ChangeError("bad_state", f"change #{orig.pk} is {orig.status}, only applied changes can be reverted")
     if orig.reverse_operations is None:
         raise ChangeError("bad_state", f"change #{orig.pk} cannot be undone automatically (it dropped something)")
-    if Change.objects.filter(reverts=orig).exclude(status__in=[Change.Status.REJECTED, Change.Status.FAILED]).exists():
+    others = Change.objects.filter(reverts=orig).exclude(status__in=[Change.Status.REJECTED, Change.Status.FAILED])
+    left = others.filter(status=Change.Status.PENDING, requester=user).first()   # proposed, then the process stopped
+    if others.exclude(pk=left.pk if left else None).exists():
         raise ChangeError("bad_state", f"change #{orig.pk} was already reverted or has a revert pending")
     if orig.kind == "config" and (_changes_roles(orig) or _has_role_op(orig.reverse_operations)) \
             and not (user.is_active and user.can_admin):
         # checked before the revert is proposed, so a refused revert leaves no pending change behind
         raise ChangeError("forbidden", "only an admin can revert a role change")
+    return orig, left
 
-    if orig.kind == "config":
+
+def preflight_revert(user, change_id: int) -> None:
+    """The checks of `revert` without doing it (the request side of a job)."""
+    _check_can_revert(user, change_id)
+
+
+def revert(user, change_id: int, progress=None) -> Change:
+    """Undo an applied change by applying its stored reverse operations (approvers only; admins for role changes).
+
+    Only the revert job passes `progress`, so a call without it is refused while that job runs."""
+    if progress is None:
+        from runner import service as runner
+        if runner.is_live("revert", f"change:{change_id}"):
+            raise ChangeError("bad_state", f"change #{change_id} is being reverted")
+    orig, left = _check_can_revert(user, change_id)
+
+    if left is not None:
+        rev = left
+    elif orig.kind == "config":
         rev = propose_config(user, orig.reverse_operations, source="revert", prompt=f"Revert change #{orig.pk}", reverts=orig)
     else:
         rev = propose(user, orig.reverse_operations, source="revert", prompt=f"Revert change #{orig.pk}",
                       reverts=orig, schema=orig.schema)
     if rev.status != Change.Status.PENDING:
         return rev
-    rev = approve(user, rev.pk)  # an approver may approve their own change
+    rev = approve(user, rev.pk, progress=progress)  # an approver may approve their own change
     if rev.status == Change.Status.APPLIED:
         record(user, "change.reverted", target=f"#{orig.pk}", details={"by": f"#{rev.pk}"})
     return rev

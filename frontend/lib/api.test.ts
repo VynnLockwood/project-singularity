@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { csvUrl, exportUrl, getGraph, getOptions, getRows, getSchemas, getTable, listChanges, proposeChange, revertChange, searchSchema } from "./api";
+import { csvUrl, exportUrl, getGraph, getOptions, getRows, getSchemas, getTable, listChanges, proposeChange, revertAsync, approveAsync, searchSchema } from "./api";
 
 describe("exportUrl", () => {
   it("builds the export link", () => {
@@ -90,11 +90,16 @@ describe("schema-aware calls", () => {
     expect(await listChanges({ schema: "sales", kind: "sql" }, 50)).toEqual({ changes: [], more: false });
     expect(calls[0].url).toBe("/api/changes?kind=sql&schema=sales&limit=50");
   });
-  it("revertChange posts to the revert action", async () => {
-    respond({ id: 9, status: "applied" });
-    await revertChange(7);
-    expect(calls[0].url).toBe("/api/changes/7/revert");
+  it("revertAsync posts to the revert action and asks for a job", async () => {
+    respond({ id: 90, state: "queued" });
+    await revertAsync(7);
+    expect(calls[0].url).toBe("/api/changes/7/revert?async=1");
     expect(calls[0].init?.method).toBe("POST");
+  });
+  it("approveAsync posts to the approve action and asks for a job", async () => {
+    respond({ id: 91, state: "queued" });
+    await approveAsync(8);
+    expect(calls[0].url).toBe("/api/changes/8/approve?async=1");
   });
 });
 
