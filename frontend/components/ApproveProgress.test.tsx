@@ -53,6 +53,12 @@ describe("approve progress in the change card", () => {
     expect(screen.queryByText(/%/)).not.toBeInTheDocument();
   });
 
+  it("says Starting while the job process has not reported a step yet (empty phase)", () => {
+    show({ job: job({ state: "running", phase: "", done: 0, total: null, item: null }) });
+    expect(screen.getByText("Starting")).toBeInTheDocument();
+    expect(screen.queryByText("Working")).not.toBeInTheDocument();
+  });
+
   it("a lost poll is a quiet note, not an alert", () => {
     show({ job: job(), lost: true });
     expect(screen.getByText(/Reconnecting/)).toBeInTheDocument();

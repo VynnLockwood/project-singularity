@@ -29,13 +29,14 @@ function countText(job: BackgroundJob, bytes: string[]): string {
 }
 
 export function runSteps(order: Order, job: BackgroundJob, bytes: string[] = []): Step[] {
-  const at = Math.max(0, order.findIndex(([key]) => key === job.phase));   // queued: the first step is next
+  const phase = job.phase || "queued";   // the process is still starting: it has not reported a step yet
+  const at = Math.max(0, order.findIndex(([key]) => key === phase));   // queued: the first step is next
   return order.map(([key, title], i): Step => {
     if (job.state === "done" || i < at) return { key, title, state: "done", detail: "" };
     if (i > at) return { key, title, state: "waiting", detail: "" };
     if (job.state === "failed") return { key, title, state: "failed", detail: "" };
     return {
-      key, title, state: "active", detail: DETAIL[job.phase] ?? "Working", done: job.done, total: job.total,
+      key, title, state: "active", detail: DETAIL[phase] ?? "Working", done: job.done, total: job.total,
       count: countText(job, bytes), since: job.stage_started,
     };
   });
