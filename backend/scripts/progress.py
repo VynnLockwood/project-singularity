@@ -17,10 +17,20 @@ class Progress:
         self._state = {"phase": "queued", "done": 0, "total": None, "item": None, "stage_started": None}
         self._activity: list[dict] = []
         self._last = 0.0
+        self.stage_id = 0
+
+    @property
+    def phase(self) -> str:
+        return self._state["phase"]
+
+    @property
+    def activity(self) -> list[dict]:
+        return list(self._activity)
 
     def stage(self, name: str, total: int | None = None) -> None:
         self._state = {"phase": name, "done": 0, "total": total, "item": None,
                        "stage_started": timezone.now().isoformat()}
+        self.stage_id += 1
         self._flush()
 
     def advance(self, done: int, item: str | None = None) -> None:
@@ -38,3 +48,44 @@ class Progress:
     def _flush(self) -> None:
         self._last = self._clock()
         self._write({**self._state, "activity": list(self._activity)})
+
+
+STEP = 1000   # rows between two reports
+
+
+def as_progress(progress) -> "Progress":
+    """A Progress as it is; a plain `callable(phase)` (older callers) is told each new stage; None is silent."""
+    if isinstance(progress, Progress):
+        return progress
+    seen: list[str] = []
+
+    def write(data: dict) -> None:
+        if progress is not None and data["phase"] not in ("linking", *seen):
+            seen.append(data["phase"])
+            progress(data["phase"])
+    return Progress(write)
+
+
+def count_rows(parsed, track: Progress, verb: str | None = None) -> None:
+    """Wrap every row stream of `parsed` so reading its rows moves `track` (and, with `verb`, logs each table).
+
+    Counts add up across tables within one stage; a new stage starts again at zero."""
+    seen = {"stage": None, "done": 0}
+
+    def wrap(stream, rows):
+        def counted():
+            if seen["stage"] != track.stage_id:
+                seen.update(stage=track.stage_id, done=0)
+            base, n = seen["done"], 0
+            for n, row in enumerate(rows(), 1):
+                if n % STEP == 0:
+                    track.advance(base + n, stream.table)
+                yield row
+            seen["done"] = base + n
+            track.advance(seen["done"], stream.table)
+            if verb and track.phase == "checking":
+                track.log(f"{verb} {stream.table}: {n:,} {'row' if n == 1 else 'rows'}")
+        return counted
+
+    for stream in parsed.streams.values():
+        stream.rows = wrap(stream, stream.rows)

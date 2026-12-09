@@ -2,6 +2,7 @@
 carries {state, phase, heartbeat} so the page can poll. A heartbeat older than STALE_SECONDS reads as failed."""
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 import threading
@@ -13,10 +14,11 @@ from django.utils import timezone
 
 from . import storage, validate as validate_mod
 from .models import Script
+from .progress import Progress
 from .storage import ScriptError
 
-STALE_SECONDS = 600
-BEAT_SECONDS = 30
+STALE_SECONDS = 120
+BEAT_SECONDS = 5
 MAX_RUNNING = 2   # checks running at once, system-wide: each holds the whole file as text in memory
 STOPPED = {"state": "failed", "message": "The check stopped unexpectedly. Try again."}
 
@@ -110,6 +112,18 @@ def _beat(script_id: int) -> None:
                     "WHERE id = %s AND report->>'state' = 'running'", [_now(), script_id])
 
 
+def _write(script_id: int, key: str | None, data: dict) -> None:
+    """Merge progress into the report (or into report[key]), only while that job still says running."""
+    data = json.dumps({**data, "heartbeat": _now()})
+    with connection.cursor() as cur:
+        if key is None:
+            cur.execute("UPDATE scripts_script SET report = report || %s::jsonb "
+                        "WHERE id = %s AND report->>'state' = 'running'", [data, script_id])
+        else:
+            cur.execute("UPDATE scripts_script SET report = jsonb_set(report, ARRAY[%s], (report->%s) || %s::jsonb) "
+                        "WHERE id = %s AND report->%s->>'state' = 'running'", [key, key, data, script_id, key])
+
+
 def run(script_id: int, beat_seconds: float = BEAT_SECONDS) -> None:
     """The body of the validate_script command."""
     script = Script.objects.filter(pk=script_id).first()
@@ -130,20 +144,16 @@ def run(script_id: int, beat_seconds: float = BEAT_SECONDS) -> None:
         finally:
             connection.close()
 
-    def progress(phase: str) -> None:
-        with connection.cursor() as cur:
-            cur.execute("UPDATE scripts_script SET report = report || jsonb_build_object('phase', %s::text, "
-                        "'heartbeat', %s::text) WHERE id = %s AND report->>'state' = 'running'",
-                        [phase, _now(), script_id])
-
+    track = Progress(lambda data: _write(script_id, None, data))
     t = threading.Thread(target=beater, daemon=True)
     t.start()
     try:
-        report = validate_mod.validate(script, job.get("mapping"), job.get("schema") or None, progress=progress,
+        report = validate_mod.validate(script, job.get("mapping"), job.get("schema") or None, progress=track,
                                        user=user)
         stop.set()
         t.join()
         report["state"] = "done"
+        report["activity"] = track.activity
         Script.objects.filter(pk=script_id).update(report=report)
     except Exception as exc:  # noqa: BLE001 - whatever went wrong, the page must see a failed state, not a hang
         stop.set()

@@ -213,7 +213,7 @@ def read(script: Script) -> bytes:
     return data
 
 
-def read_text(script: Script) -> str:
+def read_text(script: Script, on_bytes=None) -> str:
     """The script as text, checked against its checksum, without ever holding the whole file as bytes.
 
     Decoding a few hundred MB in one call allocates up to three times its size at once; blocks keep the peak
@@ -222,12 +222,15 @@ def read_text(script: Script) -> str:
     if script.status == Script.Status.EXPIRED or not script.path:
         raise ScriptError("Script has expired.")
     decoder = codecs.getincrementaldecoder("utf-8")()
-    digest, pieces = hashlib.sha256(), []
+    digest, pieces, done = hashlib.sha256(), [], 0
     try:
         with open(_full_path(script.path), "rb") as f:
             while block := f.read(BLOCK):
                 digest.update(block)
                 pieces.append(decoder.decode(block))
+                done += len(block)
+                if on_bytes:
+                    on_bytes(done)
         pieces.append(decoder.decode(b"", final=True))
     except FileNotFoundError:
         raise ScriptError("Script file is missing.") from None

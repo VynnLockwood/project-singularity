@@ -47,6 +47,7 @@ from . import storage
 from .copyparse import RowStreamError
 from .mapping import apply_mapping, bind_script, suggest_mapping
 from .models import Script
+from .progress import as_progress, count_rows
 from .rowsource import make_row_source
 from .sqlparse import parse_script
 
@@ -192,7 +193,7 @@ def _orphans(report: dict, ops: list[dict], parsed, state: dict, schema: str = "
 # ---------------------------------------------------------------- main
 
 def validate(script: Script, mapping: dict | None, schema: str | None = None, progress=None, *, user=None) -> dict:
-    """`progress(phase)` is called with reading, parsing, checking, dry_run as a run reaches each one.
+    """`progress` is a scripts.progress.Progress, or a callable told reading, parsing, checking, dry_run.
 
     `schema=None` means "the one the file names, if it is a database here, else master" (see `_resolve_schema`);
     a schema the person gave always wins. The report says which was used and why (`schema_source`).
@@ -219,7 +220,7 @@ def validate(script: Script, mapping: dict | None, schema: str | None = None, pr
         _save(script, report, kept)
         return report
     try:
-        _run(report, script, mapping, schema, progress or (lambda phase: None), user=user)
+        _run(report, script, mapping, schema, as_progress(progress), user=user)
     except Exception as exc:  # last resort: never crash, report a failed run instead
         _add_error(report, "rows", 0, "", f"unexpected error: {_clip(exc)}")
         report["dry_run"] = {"ok": False, "skipped": report["dry_run"]["skipped"],
@@ -292,20 +293,22 @@ def _views_reach(report: dict, user, ops: list[dict], schema: str) -> bool:
     return True
 
 
-def _run(report: dict, script: Script, mapping: dict | None, schema: str | None = None, progress=lambda p: None,
+def _run(report: dict, script: Script, mapping: dict | None, schema: str | None, track,
          *, user=None) -> None:
     if mapping is not None:
         script.mapping = mapping
         report["mapping_used"] = "given"
-    progress("reading")
+    track.stage("reading", total=script.size)
     try:
-        text = storage.read_text(script)
+        text = storage.read_text(script, on_bytes=track.advance)
     except storage.ScriptError as exc:
         _add_error(report, "storage", 0, "", str(exc))
         return
 
-    progress("parsing")
-    parsed = parse_script(text)
+    track.stage("parsing", total=len(text.removeprefix("\ufeff").replace("\r\n", "\n")))
+    parsed = parse_script(text, on_pos=lambda done, total: track.advance(done))
+    track.log(f"Parsed {parsed.statements:,} statements" if parsed.statements else "Parsed the file")
+    count_rows(parsed, track, verb="Checked")
     report["statements"] = parsed.statements
     _ignored(report, parsed.ignored)
     report["skipped"] = parsed.skipped[:MAX_IGNORED]
@@ -321,7 +324,7 @@ def _run(report: dict, script: Script, mapping: dict | None, schema: str | None 
     schema = _resolve_schema(report, parsed, schema, user)
     if not _may_use(report, user, schema):
         return
-    progress("checking")
+    track.stage("checking")
     state = introspect.snapshot(schema)
     external = introspect.external_state(state, schema)  # tables the script does not create (external refs)
     if mapping is None:
@@ -354,6 +357,7 @@ def _run(report: dict, script: Script, mapping: dict | None, schema: str | None 
     for v in res.violations:
         _gate_add(gate, "blocked" if v["severity"] == "block" else "warnings", v)
 
+    track.stage("linking")
     try:
         # external parents are in `external`, keyed "<schema>.<table>": merge so their live rows count
         _orphans(report, ops, parsed, {**state, **external}, schema)
@@ -363,7 +367,7 @@ def _run(report: dict, script: Script, mapping: dict | None, schema: str | None 
 
     if res.blocked or any(t["orphans"] for t in report["tables"]):
         return
-    progress("dry_run")
+    track.stage("dry_run", total=sum(o["expected_rows"] for o in res.operations if o["op"] == "bulk_insert"))
     dry = report["dry_run"]
     dry["skipped"] = False
     try:
