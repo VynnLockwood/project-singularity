@@ -176,6 +176,35 @@ export const revertChange = (id: number) => call<Change>("POST", `/changes/${id}
 export const decide = (id: number, action: "approve" | "reject", note = "") =>
   call<Change>("POST", `/changes/${id}/${action}`, note ? { note } : {});
 
+// ---- background jobs ----------------------------------------------------------
+
+/** A long action running in the background: poll `getJob(id)` until `state` is done or failed. */
+export interface BackgroundJob {
+  id: number;
+  kind: string;
+  /** What it works on, e.g. "change:135". One live job per target. */
+  target: string;
+  state: "queued" | "running" | "done" | "failed";
+  error: string;
+  phase: string;
+  done: number;
+  total: number | null;
+  item: string | null;
+  stage_started: string | null;
+  activity: Activity[];
+  result: Record<string, unknown> | null;
+  created_at: string;
+  finished_at: string | null;
+}
+export const getJob = (id: number) => call<BackgroundJob>("GET", `/jobs/${id}`);
+/** Jobs of one target, newest first. */
+export const jobsFor = (target: string) =>
+  call<{ jobs: BackgroundJob[] }>("GET", `/jobs?target=${encodeURIComponent(target)}`).then((r) => r.jobs ?? []);
+/** Jobs that run or wait now (the ones to re-attach to after a reload). */
+export const liveJobs = () => call<{ jobs: BackgroundJob[] }>("GET", "/jobs?live=1").then((r) => r.jobs ?? []);
+/** Starts the approve in the background (202 with the job; a second call returns the same job). */
+export const approveAsync = (id: number) => call<BackgroundJob>("POST", `/changes/${id}/approve?async=1`, {});
+
 // ---- chat ---------------------------------------------------------------------
 
 export interface ChatMessage {

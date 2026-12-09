@@ -121,3 +121,15 @@ def test_the_api_shows_a_job_to_its_user_and_approvers_only(spawned, kind, ed):
     body = c.get(f"/api/jobs/{j.pk}").json()
     assert (body["state"], body["phase"], body["done"], body["total"], body["result"]) == ("done", "loading", 3, 3, {"rows": 3})
     assert [x["id"] for x in c.get("/api/jobs?target=change:5").json()["jobs"]] == [j.pk]
+
+
+def test_live_lists_only_jobs_that_run_or_wait(spawned, kind, ed):
+    done = service.start(ed, "test", "change:1")
+    service.run(done.pk)
+    running = service.start(ed, "test", "change:2")
+    stale = service.start(ed, "test", "change:3")
+    Job.objects.filter(pk=stale.pk).update(heartbeat=timezone.now() - timedelta(minutes=5))
+    c = Client()
+    c.force_login(ed)
+    ids = [x["id"] for x in c.get("/api/jobs?live=1").json()["jobs"]]
+    assert ids == [running.pk]

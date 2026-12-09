@@ -20,6 +20,8 @@ def jobs(request):
     target = request.GET.get("target")
     if target:
         qs = qs.filter(target=target)
+    if request.GET.get("live") == "1":
+        qs = service._live(qs)
     if not request.user.can_approve:
         qs = qs.filter(user=request.user)
     return JsonResponse({"jobs": [service.view(j) for j in qs[:20]]})
