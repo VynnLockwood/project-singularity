@@ -37,6 +37,7 @@ INSTALLED_APPS = [
     "intake",
     "duplicates",
     "scripts",
+    "runner",
 ]
 
 MIDDLEWARE = [

@@ -11,6 +11,7 @@ from intake import views as intake_views
 from iquery import views as iquery_views
 from search import views as search_views
 from scripts import api as scripts_api
+from runner import views as runner_views
 from settings_app import views as rules
 
 urlpatterns = [
@@ -70,5 +71,7 @@ urlpatterns = [
     path("api/scripts/<int:script_id>", scripts_api.script_detail),
     path("api/scripts/<int:script_id>/validate", scripts_api.validate_view),
     path("api/scripts/<int:script_id>/submit", scripts_api.submit_view),
+    path("api/jobs", runner_views.jobs),
+    path("api/jobs/<int:job_id>", runner_views.job_detail),
     path("api/", include("accounts.urls")),
 ]
