@@ -13,12 +13,21 @@ def _err(exc: storage.ScriptError) -> JsonResponse:
     return error(str(exc), 400)
 
 
+def _report(s: Script, user) -> dict | None:
+    if jobs.is_stale(s.report):
+        return jobs.STOPPED
+    report = service.report_for(user, s)
+    if report and jobs.is_stale(report.get("submit")):
+        report = {**report, "submit": jobs.SUBMIT_STOPPED}
+    return report or None
+
+
 def _summary(s: Script, user) -> dict:
     return {
         "id": s.pk, "name": s.name, "sha256": s.sha256, "size": s.size,
         "status": s.status, "change_id": s.change_id,
         "created_at": s.created_at.isoformat(), "expires_at": s.expires_at.isoformat(),
-        "report": (jobs.STOPPED if jobs.is_stale(s.report) else service.report_for(user, s)) or None,
+        "report": _report(s, user),
     }
 
 
@@ -101,6 +110,14 @@ def validate_view(request, script_id):
 @endpoint("POST", min_role="editor")
 @unknown_schema_is_400
 def submit_view(request, script_id):
+    if request.GET.get("async"):
+        try:
+            out = jobs.start_submit(request.user, script_id, str(request.json.get("note", ""))[:2000])
+        except (jobs.Forbidden, PermissionError) as exc:
+            return error(str(exc), 403)
+        except storage.ScriptError as exc:
+            return error(str(exc), 409)
+        return JsonResponse(out, status=202 if "state" in out else 200)
     try:
         change = service.submit(request.user, script_id, str(request.json.get("note", ""))[:2000])
     except storage.ScriptError as exc:
