@@ -579,7 +579,9 @@ export function ScriptsTab({ canEdit }: { canEdit: boolean }) {
   const groups = KIND_ORDER.map((kind) => ({ kind, items: skipped.filter((x) => x.kind === kind) })).filter((g) => g.items.length);
   const hasLogic = groups.some((g) => g.kind === "logic");
 
-  const checked = report?.ok === true;
+  // while another file is going up (or failed to), what is known about the previous script is not shown as current
+  const replacing = job?.kind === "upload" || retry === "upload";
+  const checked = !replacing && report?.ok === true;
   const active = (key: Step["key"]): Step => ({
     key, state: "active", detail: job?.kind === "upload" ? "Uploading" : PHASE_LABEL[job?.phase ?? "queued"] ?? "Working",
     done: job?.done, total: job?.total, count: job ? countText(job) : "", since: job?.since,
@@ -589,16 +591,17 @@ export function ScriptsTab({ canEdit }: { canEdit: boolean }) {
     job?.kind === "upload" ? active("upload")
       : retry === "upload" ? { key: "upload", state: "failed", detail: "" }
       : { key: "upload", state: "done", detail: script ? fmtSize(script.size) : "" },
-    job?.kind === "upload" ? { key: "check", state: "waiting", detail: "" }
+    replacing ? { key: "check", state: "waiting", detail: "" }
       : job?.kind === "check" ? active("check")
       : checked || submitted ? { key: "check", state: "done", detail: report ? rowsText : "" }
       : report || retry === "check" ? { key: "check", state: "failed", detail: "Needs changes" }
       : { key: "check", state: "waiting", detail: "" },
     job?.kind === "submit" ? active("submit")
+      : replacing ? { key: "submit", state: "waiting", detail: "" }
       : submitted ? { key: "submit", state: "done", detail: script?.change_id != null ? `change #${script.change_id}` : "" }
       : retry === "submit" ? { key: "submit", state: "failed", detail: "" }
       : { key: "submit", state: "waiting", detail: "" },
-    { key: "approval", state: submitted ? "active" : "waiting", detail: "waits for an approver" },
+    { key: "approval", state: submitted && !replacing ? "active" : "waiting", detail: "waits for an approver" },
   ];
 
   return (
@@ -609,9 +612,9 @@ export function ScriptsTab({ canEdit }: { canEdit: boolean }) {
         here as ready or not — nothing runs until an approver accepts it.
       </p>
 
-      {script && (
+      {script && job?.kind !== "upload" && (
         <p className="summary">
-          <code>{script.name}</code> · {fmtSize(script.size)} · script <code>#{script.id}</code>
+          {retry === "upload" && "Previous file: "}<code>{script.name}</code> · {fmtSize(script.size)} · script <code>#{script.id}</code>
         </p>
       )}
       <label className="drop">
@@ -642,7 +645,7 @@ export function ScriptsTab({ canEdit }: { canEdit: boolean }) {
         </p>
       )}
 
-      {report?.schema && (
+      {!replacing && report?.schema && (
         <>
           <p className="muted">
             Checked against <code>{report.schema}</code> ({SOURCE_LABEL[report.schema_source ?? "default"]})
@@ -662,7 +665,7 @@ export function ScriptsTab({ canEdit }: { canEdit: boolean }) {
         </>
       )}
 
-      {report?.ok && (
+      {!replacing && report?.ok && (
         <div className="report">
           <p className="ready">{`Ready: ${tableCount} ${tableCount === 1 ? "table" : "tables"}, ${rowCount.toLocaleString()} ${rowCount === 1 ? "row" : "rows"}`}</p>
           {submitted

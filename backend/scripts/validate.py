@@ -35,6 +35,7 @@ from __future__ import annotations
 from collections import Counter
 from decimal import Decimal, InvalidOperation
 
+from django.db import transaction
 from psycopg import sql
 
 from config.siconfig import get_config
@@ -239,12 +240,17 @@ def _save(script: Script, report: dict, kept: tuple) -> None:
     elif script.status == Script.Status.VALIDATED:
         # a failed run never replaces what passed: keep the validated mapping and schema for submit
         script.mapping, report["validated_schema"] = kept
-    script.report = report
-    # validated -> uploaded on failure was reverted by review: never downgrade a validated script
-    if script.status == Script.Status.UPLOADED or (script.status == Script.Status.VALIDATED and report["ok"]):
-        script.status = Script.Status.VALIDATED if report["ok"] else Script.Status.UPLOADED
-        fields.append("status")
-    script.save(update_fields=fields)
+    # a submit may have committed while this check ran: never write over a script that is no longer open
+    with transaction.atomic():
+        now = Script.objects.select_for_update().filter(pk=script.pk).values("status", "report").first()
+        if now is None or now["status"] in (Script.Status.SUBMITTED, Script.Status.EXPIRED):
+            return
+        script.report = report
+        # validated -> uploaded on failure was reverted by review: never downgrade a validated script
+        if script.status == Script.Status.UPLOADED or (script.status == Script.Status.VALIDATED and report["ok"]):
+            script.status = Script.Status.VALIDATED if report["ok"] else Script.Status.UPLOADED
+            fields.append("status")
+        script.save(update_fields=fields)
 
 
 def _resolve_schema(report: dict, parsed, requested: str | None, user=None) -> str:

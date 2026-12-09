@@ -395,4 +395,16 @@ describe("ScriptsTab one-click flow", () => {
     expect(api.submitScriptAsync).toHaveBeenCalledTimes(2);
     expect(api.validateScriptAsync).not.toHaveBeenCalled();
   });
+
+  it("does not show the old script's change while another file is going up", async () => {
+    const uploadScriptChunked = vi.fn(() => new Promise<never>(() => {}));
+    await setup({ uploadScriptChunked }, [row({}, "submitted", 134)]);
+    await screen.findByRole("link", { name: "View change #134" });
+    pick();
+    await tick(100);
+    expect(screen.queryByRole("link", { name: /View change/ })).not.toBeInTheDocument();
+    expect(screen.queryByText("change #134")).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Ready:/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/50\.3 MB ·|d\.sql/)).not.toBeInTheDocument();
+  });
 });

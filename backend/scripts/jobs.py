@@ -200,7 +200,10 @@ def _beating(script_id: int, seconds: float, key: str | None = None):
     def beater():
         try:
             while not stop.wait(seconds):
-                _beat(script_id, key)
+                try:
+                    _beat(script_id, key)
+                except Exception:  # noqa: BLE001 - one lost connection must not make a live job read as stopped
+                    connection.close()   # the next beat opens a new one
         finally:
             connection.close()
 
@@ -243,6 +246,7 @@ def run(script_id: int, beat_seconds: float = BEAT_SECONDS) -> None:
                                            user=user)
         report["state"] = "done"
         report["activity"] = track.activity
-        Script.objects.filter(pk=script_id).update(report=report)
+        Script.objects.filter(pk=script_id, status__in=[Script.Status.UPLOADED, Script.Status.VALIDATED]) \
+            .update(report=report)
     except Exception as exc:  # noqa: BLE001 - whatever went wrong, the page must see a failed state, not a hang
         _fail(script_id, f"The check failed: {exc}")

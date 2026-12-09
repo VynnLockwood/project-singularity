@@ -151,6 +151,10 @@ def validate(user, script_id: int, mapping: dict | None, schema: str | None = No
     check_reach(user, script)
     if schema is not None:
         access.require(user, schema, "editor")
+    from . import jobs
+
+    if jobs._running((script.report or {}).get("submit")):
+        raise storage.ScriptError(f"script #{script.pk} is being submitted")
     return validate_mod.validate(script, mapping, schema, user=user)
 
 

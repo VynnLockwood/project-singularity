@@ -131,3 +131,47 @@ def test_the_api_refuses_an_unchecked_script_at_once(spawned):
     c.force_login(u)
     r = c.post(f"/api/scripts/{s.pk}/submit?async=1", "{}", content_type="application/json")
     assert r.status_code == 409 and "not validated" in r.json()["error"] and not spawned
+
+
+def test_a_check_that_ends_after_the_submit_does_not_reopen_the_script(spawned):
+    u, s = validated()
+    loaded_before = fresh(s)                       # a check that started before the submit
+    jobs.start_submit(u, s.pk, "")
+    jobs.run_submit(s.pk)
+    validate_mod.validate(loaded_before, None, "master")
+    s = fresh(s)
+    assert s.status == "submitted" and s.report["submit"]["state"] == "done" and Change.objects.count() == 1
+
+
+def test_a_background_check_that_ends_late_leaves_a_submitted_script_alone(spawned, monkeypatch):
+    u, s = validated()
+    jobs.start(u, s.pk, None, "master")
+
+    def late(script, *a, **k):
+        Script.objects.filter(pk=script.pk).update(status="submitted", report={"submit": {"state": "done"}})
+        return {"ok": True}
+    monkeypatch.setattr(validate_mod, "validate", late)
+    jobs.run(s.pk)
+    assert fresh(s).report == {"submit": {"state": "done"}}
+
+
+def test_the_waiting_check_is_refused_while_a_submit_runs(spawned):
+    u, s = validated()
+    jobs.start_submit(u, s.pk, "")
+    with pytest.raises(storage.ScriptError, match="submitted"):
+        service.validate(u, s.pk, None, "master")
+
+
+def test_one_failed_heartbeat_does_not_end_the_beating(monkeypatch):
+    import time
+    beats = []
+
+    def beat(script_id, key=None):
+        beats.append(1)
+        if len(beats) == 1:
+            raise RuntimeError("connection lost")
+    monkeypatch.setattr(jobs, "_beat", beat)
+    monkeypatch.setattr(jobs.connection, "close", lambda: None)
+    with jobs._beating(1, 0.01):
+        time.sleep(0.2)
+    assert len(beats) > 2
