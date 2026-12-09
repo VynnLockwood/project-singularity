@@ -3,6 +3,8 @@ from django.http import JsonResponse
 from accounts.api import endpoint, error, limit_param
 from schema.http import schema_param, unknown_schema_is_400
 
+from runner import service as runner
+
 from . import service
 from .models import Change
 
@@ -66,9 +68,15 @@ def change_action(request, change_id, action):
     if not allowed:
         return error("forbidden", 403)
     try:
+        if action == "approve" and request.GET.get("async") == "1":
+            # long: a child process applies it and the page follows /api/jobs/<id>, so no request has to last
+            job = runner.start(request.user, "approve", f"change:{change_id}", change_id=change_id)
+            return JsonResponse(runner.view(job), status=202)
         change = run(request.user, change_id, request.json)
     except service.ChangeError as exc:
         return _err(exc)
+    except runner.Refused as exc:
+        return error(str(exc), 409)
     return JsonResponse(service.serialize(change))
 
 

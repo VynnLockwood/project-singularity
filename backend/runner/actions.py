@@ -1,1 +1,2 @@
 """Imports every module that registers a long action, so the web process and the child process know them all."""
+from approvals import jobs as _approvals  # noqa: F401

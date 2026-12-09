@@ -66,8 +66,8 @@ def as_progress(progress) -> "Progress":
     return Progress(write)
 
 
-def count_rows(parsed, track: Progress, verb: str | None = None) -> None:
-    """Wrap every row stream of `parsed` so reading its rows moves `track` (and, with `verb`, logs each table).
+def count_rows(parsed, track: Progress, verb: str | None = None, log_phase: str = "checking") -> None:
+    """Wrap every row stream of `parsed` so reading its rows moves `track` (and, with `verb`, logs each table while the stage is `log_phase`).
 
     Counts add up across tables within one stage; a new stage starts again at zero."""
     seen = {"stage": None, "done": 0}
@@ -83,7 +83,7 @@ def count_rows(parsed, track: Progress, verb: str | None = None) -> None:
                 yield row
             seen["done"] = base + n
             track.advance(seen["done"], stream.table)
-            if verb and track.phase == "checking":
+            if verb and track.phase == log_phase:
                 track.log(f"{verb} {stream.table}: {n:,} {'row' if n == 1 else 'rows'}")
         return counted
 

@@ -33,6 +33,11 @@ def _live(qs):
     return qs.filter(state=Job.State.QUEUED) | qs.filter(state=Job.State.RUNNING, heartbeat__gte=fresh)
 
 
+def is_live(kind: str, target: str) -> bool:
+    """True while a job of this kind runs or waits for this target."""
+    return _live(Job.objects.filter(kind=kind, target=target)).exists()
+
+
 def _spawn(job_id: int) -> None:
     proc = subprocess.Popen([sys.executable, "manage.py", "run_job", str(job_id)], cwd=settings.BASE_DIR,
                             start_new_session=True, stdin=subprocess.DEVNULL,
