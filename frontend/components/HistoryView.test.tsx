@@ -11,6 +11,7 @@ vi.mock("@/lib/api", async (orig) => ({
   listChanges: vi.fn(),
   revertAsync: vi.fn(),
   getJob: vi.fn(),
+  liveJobs: vi.fn(async () => []),
   getChange: vi.fn(),
   getSchemas: vi.fn(async () => [{ name: "master", tables: 1, comment: null }, { name: "sales", tables: 1, comment: null }]),
 }));
@@ -254,6 +255,17 @@ describe("HistoryView revert progress", () => {
     await start();
     expect(await screen.findByText("300 / 1,200 rows · users")).toBeInTheDocument();
     expect(screen.getByRole("progressbar", { name: "Applying" })).toHaveAttribute("aria-valuenow", "25");
+    expect(screen.queryByRole("button", { name: /Revert/ })).toBeNull();
+  });
+
+  it("picks a revert that already runs back up after a page reload", async () => {
+    vi.mocked(api.liveJobs).mockResolvedValueOnce([job({ state: "running", phase: "loading", done: 300, total: 1200, item: "users" })]);
+    getJob.mockResolvedValue(job({ state: "running", phase: "loading", done: 300, total: 1200, item: "users" }));
+    listChanges.mockResolvedValue(page([applied(3)]));
+    render(<ToastProvider><HistoryView me={me()} live={[]} /></ToastProvider>);
+    fireEvent.click((await screen.findByText("prompt 3")).closest("button")!);
+    expect(await screen.findByText("300 / 1,200 rows · users")).toBeInTheDocument();
+    expect(revertAsync).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: /Revert/ })).toBeNull();
   });
 
