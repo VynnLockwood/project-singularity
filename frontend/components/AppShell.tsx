@@ -25,6 +25,7 @@ import { ReviewList, SupportCard } from "./SideColumn";
 import { ProfileView } from "./ProfileView";
 import { ScriptsTab } from "./ScriptsTab";
 import { SettingsView } from "./SettingsView";
+import { SpinningSky } from "./SpinningSky";
 import { TopBar } from "./TopBar";
 import { UsersView } from "./UsersView";
 import { atLeast } from "@/lib/nav";
@@ -98,6 +99,7 @@ function Shell({ me, onLogout }: Props) {
   return (
     <div className="shell" data-tray={trayOpen ? "open" : "closed"}>
       <a className="shell-skip" href="#content">Skip to content</a>
+      <SpinningSky />
       <Rail me={me} route={route} navigate={navigate} waiting={mine.length} online={online} onLogout={onLogout} />
       <div className="shell-main">
         <TopBar route={route} waiting={mine.length} onOpenTray={openTray} onOpenPalette={openPalette} />

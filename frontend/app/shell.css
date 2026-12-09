@@ -3,6 +3,17 @@
 @media (max-width: 720px) { .cosmos { background-position: 0 0, 74% 50%; } }
 .shell, .center, main { position: relative; z-index: 1; }
 
+/* the turning disk (SpinningSky), faded in over the still picture once it has drawn */
+.sky-live { position: fixed; inset: 0; z-index: -1; pointer-events: none; }
+.sky-live canvas { width: 100%; height: 100%; object-fit: cover; object-position: 70% 0; opacity: 0; transition: opacity 1.2s; }
+.sky-live[data-live] canvas { opacity: 1; }
+.sky-live[data-live]::after { content: ""; position: absolute; inset: 0; background: linear-gradient(color-mix(in srgb, var(--void) var(--scrim-top), transparent), color-mix(in srgb, var(--void) var(--scrim-bottom), transparent)); }
+@media (max-width: 720px) { .sky-live canvas { object-position: 74% 50%; } }
+.signin-sky { position: relative; }
+.signin-sky .sky-live { position: absolute; z-index: 0; }
+.signin-sky .sky-live canvas { object-position: 80% 50%; }
+.signin-sky .sky-live::after { display: none; }
+
 /* every view sits on glass, so no text lies straight on the picture. Zero specificity: a view's own rules win. */
 :where(.content) > :where(:not(.overlay, .ui-palette-backdrop)) { background: var(--glass); border: 1px solid var(--line-glass); border-radius: var(--radius-panel); padding: var(--space-4); }
 
@@ -12,7 +23,7 @@
 .shell-skip:focus { left: var(--space-2); }
 
 /* ---- rail ---- */
-.shell-rail { position: sticky; top: 0; height: 100vh; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: var(--space-4) var(--space-2) var(--space-3); background: var(--glass-rail); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border-right: 1px solid var(--line-glass); z-index: 6; }
+.shell-rail { position: sticky; top: 0; height: 100vh; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: var(--space-4) var(--space-2) var(--space-3); background: var(--glass-rail); border-right: 1px solid var(--line-glass); z-index: 6; }
 
 .shell-brand { display: flex; align-items: center; gap: var(--space-3); padding: 0 var(--space-2) var(--space-3); }
 .shell-brand-name { font-family: var(--font-title); font-weight: 600; font-size: 17px; letter-spacing: 0.04em; color: var(--text-bright); }
@@ -45,7 +56,7 @@
 /* ---- main column ---- */
 .shell-main { min-width: 0; display: flex; flex-direction: column; min-height: 100vh; }
 .shell-main > .problems { margin: var(--space-3) var(--space-5) 0; }
-.shell-top { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: var(--space-3); min-height: 52px; padding: 0 var(--space-5); border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--void) 82%, transparent); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+.shell-top { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: var(--space-3); min-height: 52px; padding: 0 var(--space-5); border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--void) 86%, transparent); }
 .shell-crumbs { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--space-2); list-style: none; margin: 0; padding: 0; color: var(--text-dim); white-space: nowrap; overflow: hidden; }
 .shell-crumbs li + li::before { content: "/"; color: var(--line-strong); margin-right: var(--space-2); }
 .shell-crumbs li[aria-current="location"] { font-family: var(--font-title); font-weight: 600; font-size: var(--size-title-3); color: var(--text-bright); overflow: hidden; text-overflow: ellipsis; }
@@ -83,7 +94,7 @@
   :root:has(.shell) { --shell-bottom: 56px; }
   .shell { grid-template-columns: minmax(0, 1fr); }
   .shell-main { padding-bottom: var(--shell-bottom); }
-  .shell-rail { position: fixed; top: auto; left: 0; right: 0; bottom: 0; height: var(--shell-bottom); flex-direction: row; align-items: stretch; gap: 0; padding: 0 var(--space-1); border-right: 0; border-top: 1px solid var(--line-strong); background: var(--surface-1); backdrop-filter: none; -webkit-backdrop-filter: none; overflow: visible; z-index: 60; }
+  .shell-rail { position: fixed; top: auto; left: 0; right: 0; bottom: 0; height: var(--shell-bottom); flex-direction: row; align-items: stretch; gap: 0; padding: 0 var(--space-1); border-right: 0; border-top: 1px solid var(--line-strong); background: var(--surface-1); overflow: visible; z-index: 60; }
   .shell-brand, .shell-nav-heading, .shell-rail-foot, .shell-nav-item:not([data-primary], .shell-more) { display: none; }
   .shell-nav-group { display: contents; }
   .shell-nav-item { flex: 1; flex-direction: column; gap: 2px; min-height: 0; padding: 6px 0; font-size: 11px; box-shadow: none; }
