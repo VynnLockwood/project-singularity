@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from datetime import timedelta
 
 from django.conf import settings
-from django.db import connection, transaction
+from django.db import connection, connections, transaction
 from django.utils import timezone
 
 from scripts.progress import Progress
@@ -73,17 +73,22 @@ def start(user, kind: str, target: str, **args) -> Job:
         if live is not None:
             return live
         job = Job.objects.create(kind=kind, target=target, user=user, args=args)
-        if _live(Job.objects.filter(state=Job.State.RUNNING)).count() < MAX_RUNNING:
-            _launch(job)
+        _launch_waiting()   # also wakes jobs left queued by a runner that died
+    job.refresh_from_db()
     return job
+
+
+def _launch_waiting() -> None:
+    """Start queued jobs, oldest first, while fewer than MAX_RUNNING run. Call with the lock held."""
+    room = MAX_RUNNING - _live(Job.objects.filter(state=Job.State.RUNNING)).count()
+    for job in Job.objects.filter(state=Job.State.QUEUED).order_by("id")[:max(room, 0)]:
+        _launch(job)
 
 
 def _drain() -> None:
     with transaction.atomic():
         _lock()
-        room = MAX_RUNNING - _live(Job.objects.filter(state=Job.State.RUNNING)).count()
-        for job in Job.objects.filter(state=Job.State.QUEUED).order_by("id")[:max(room, 0)]:
-            _launch(job)
+        _launch_waiting()
 
 
 def _write(job_id: int, data: dict) -> None:
@@ -106,9 +111,9 @@ def _beating(job_id: int, seconds: float = BEAT_SECONDS):
                 try:
                     _beat(job_id)
                 except Exception:  # noqa: BLE001 - one lost connection must not make a live job read as stopped
-                    connection.close()   # the next beat opens a new one
+                    connections[PROGRESS_DB].close()   # the next beat opens a new one
         finally:
-            connection.close()
+            connections[PROGRESS_DB].close()
 
     t = threading.Thread(target=beater, daemon=True)
     t.start()
@@ -152,5 +157,8 @@ def view(job: Job) -> dict:
     }
 
 
+SHARED_KINDS = ("dup_scan", "reindex")   # one live job per target: a second editor follows the first one's
+
+
 def can_see(user, job: Job) -> bool:
-    return job.user_id == user.pk or user.can_approve
+    return job.user_id == user.pk or user.can_approve or (job.kind in SHARED_KINDS and user.can_edit)

@@ -1,3 +1,4 @@
+from django.db.models import Q
 from django.http import JsonResponse
 
 from accounts.api import endpoint, error
@@ -23,5 +24,6 @@ def jobs(request):
     if request.GET.get("live") == "1":
         qs = service._live(qs)
     if not request.user.can_approve:
-        qs = qs.filter(user=request.user)
+        mine = Q(user=request.user)
+        qs = qs.filter(mine | Q(kind__in=service.SHARED_KINDS)) if request.user.can_edit else qs.filter(mine)
     return JsonResponse({"jobs": [service.view(j) for j in qs[:20]]})

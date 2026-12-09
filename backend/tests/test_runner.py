@@ -158,3 +158,41 @@ def test_progress_is_visible_from_outside_while_a_transaction_is_still_open(monk
         registry.unregister("held")
         connections["progress"].close()
     assert seen["from_outside"] == ("loading", 3)
+
+
+def test_a_failed_heartbeat_closes_the_progress_connection_not_the_default_one(monkeypatch):
+    closed = []
+
+    class Conn:
+        def __init__(self, name): self.name = name
+        def close(self): closed.append(self.name)
+
+    monkeypatch.setattr(service, "connections", {"progress": Conn("progress")})
+    monkeypatch.setattr(service, "PROGRESS_DB", "progress")
+    monkeypatch.setattr(service, "connection", Conn("default"))
+    n = []
+    monkeypatch.setattr(service, "_beat", lambda job_id: (n.append(1), 1 / 0)[1] if len(n) == 0 else None)
+    with service._beating(1, 0.01):
+        time.sleep(0.15)
+    assert "default" not in closed and closed.count("progress") >= 2   # after the failure and when the beating ends
+
+
+def test_a_queued_job_starts_when_the_running_ones_are_all_dead(spawned, kind, ed):
+    old = timezone.now() - timedelta(seconds=600)
+    for n in range(service.MAX_RUNNING):
+        Job.objects.create(kind="test", target=f"change:{n + 10}", user=ed, state="running", heartbeat=old)
+    waiting = Job.objects.create(kind="test", target="change:50", user=ed, state="queued")
+    fresh = service.start(ed, "test", "change:60")
+    waiting.refresh_from_db()
+    assert waiting.state == "running" and spawned[0] == waiting.pk   # oldest waiter first
+    assert fresh.pk != waiting.pk
+
+
+def test_an_editor_sees_the_scan_another_editor_started(ed):
+    other = User.objects.create(username="b@x.io", email="b@x.io", role=Role.EDITOR)
+    scan = Job.objects.create(kind="dup_scan", target="scan:master.t", user=other, state="running", heartbeat=timezone.now())
+    approve = Job.objects.create(kind="approve", target="change:1", user=other, state="running", heartbeat=timezone.now())
+    assert service.can_see(ed, scan) and not service.can_see(ed, approve)
+    c = Client(); c.force_login(ed)
+    got = [j["id"] for j in c.get("/api/jobs?live=1").json()["jobs"]]
+    assert scan.pk in got and approve.pk not in got
