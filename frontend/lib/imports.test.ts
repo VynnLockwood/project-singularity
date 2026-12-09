@@ -60,6 +60,12 @@ describe("uploadScriptChunked for an import", () => {
       }
       return { ok: true, status: 200, json: async () => ({}) };
     }));
+    vi.stubGlobal("XMLHttpRequest", class {
+      status = 200; responseText = "{}"; upload = {}; url = ""; onload?: () => void;
+      open(method: string, url: string) { this.url = url; urls.push(`${method} ${url}`); }
+      setRequestHeader() {}
+      send() { queueMicrotask(() => this.onload?.()); }
+    });
     const r = await uploadScriptChunked(new File(["a,b\n1,2\n"], "v.csv"), () => {}, undefined, "import");
     expect(beginBody).toEqual({ name: "v.csv", size: 8, kind: "import" });
     expect(r).toEqual({ upload_id: 5 });
