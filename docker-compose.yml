@@ -78,6 +78,7 @@ services:
     command: uvicorn mcp_server.app:app --host 0.0.0.0 --port 8001 --proxy-headers --forwarded-allow-ips='*'
     environment: *backend-env
     volumes:
+      - ./singularity.yaml:/app/singularity.yaml:ro
       - backups:/backups
     expose: ["8001"]
     depends_on:
@@ -165,10 +166,10 @@ services:
     networks: [monitor]
     restart: unless-stopped
 
-  # Voyager monitor. Image built from VynnLockwood/voyager-project @ 6a025f3:
-  #   docker build -t voyager:6a025f3 https://github.com/VynnLockwood/voyager-project.git#6a025f3
+  # Voyager monitor. Image built from VynnLockwood/voyager-project @ 6afd54c:
+  #   docker build -t voyager:6afd54c https://github.com/VynnLockwood/voyager-project.git#6afd54c
   voyager:
-    image: voyager:6a025f3
+    image: voyager:6afd54c
     # env_file is passed verbatim (no $ interpolation), so bcrypt hashes survive.
     env_file: voyager.env
     environment:

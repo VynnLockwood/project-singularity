@@ -18,6 +18,7 @@ limits:
   maxScriptRows: 200000
   maxOpsPerScript: 1000
   maxInlineScriptBytes: 20480
+  maxSqlStatements: 500
 
 embedding:
   model: intfloat/multilingual-e5-small
