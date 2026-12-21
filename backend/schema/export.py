@@ -9,6 +9,9 @@ from __future__ import annotations
 
 import datetime
 import re
+from collections import Counter
+
+import psycopg
 
 from asgiref.sync import sync_to_async
 
@@ -59,6 +62,8 @@ def render_header(schema: str, include_data: bool, counts: dict[str, int], today
     if include_data and fmt in _RESTORE_HINT:
         lines += _RESTORE_HINT[fmt]
         lines.append("-- The whole file is one transaction: if it stops or fails, nothing is kept.")
+        lines.append("-- Rows that could not be read are left out and listed as ROW ERROR comments; "
+                     "see '-- EXPORT SUMMARY' at the end of the file.")
     lines += [f"-- {name}: {n} rows" for name, n in counts.items()]
     return "\n".join(_CONTROL.sub(" ", line) for line in lines) + "\n"
 
@@ -217,6 +222,14 @@ class Export:
         self.conn = conn
         self.model = model
         self.counts = counts
+        self.errors: list[dict] = []          # one per failed row, or per failed table (rows = how many)
+        self.stats: dict[str, dict] = {}      # table -> expected / exported / failed
+
+    def rows_failed(self) -> int:
+        return sum(s["failed"] for s in self.stats.values())
+
+    def rows_exported(self) -> int:
+        return sum(s["exported"] for s in self.stats.values())
 
     def filename(self, today: datetime.date | None = None) -> str:
         return f"singularity-{self.schema}-{(today or self.today).strftime('%Y%m%d')}.sql"
@@ -253,10 +266,7 @@ class Export:
             for name in table_order(model):
                 if by_name[name].get("partition_of"):
                     continue
-                if self.fmt == "copy":
-                    yield from self._copy_table(by_name[name])
-                else:
-                    yield from self._insert_table(by_name[name])
+                yield from self._safe_table(by_name[name])
         fk = render_foreign_keys(model, schema)
         if fk:
             yield ("\n" + fk).encode()
@@ -267,27 +277,71 @@ class Export:
             fix = render_identity_fix(model, schema)
             if fix:
                 yield ("\n" + fix).encode()
-        yield b"\nCOMMIT;\n\n-- end of export\n"
+        yield b"\nCOMMIT;\n"
+        if self.data:
+            yield render_summary(self.stats, self.errors).encode()
+        yield b"\n-- end of export\n"
 
-    def _copy_table(self, table: dict):
+    def _safe_table(self, table: dict):
+        """One table in its own savepoint: a failure costs that table's bad rows, never the rest of the file."""
+        name = table["name"]
+        expected = self.counts.get(name, 0)
+        st = self.stats[name] = {"expected": expected, "exported": 0, "failed": 0}
+        if self.conn.closed:
+            self._fail_table(name, "connection lost earlier in the export")
+            return
+        try:
+            self.conn.execute("SAVEPOINT exp_table")
+            if self.fmt == "copy":
+                yield from self._copy_table(table, st)
+            else:
+                yield from self._insert_table(table, st)
+            self.conn.execute("RELEASE SAVEPOINT exp_table")
+        except psycopg.Error as exc:
+            reason = _reason(exc)
+            if self.conn.closed or self.conn.broken:
+                self._fail_table(name, f"connection lost: {reason}")
+                return
+            self.conn.execute("ROLLBACK TO SAVEPOINT exp_table")
+            if self.fmt == "copy":
+                yield b"\\.\n"      # close the COPY block that was cut
+                self._fail_table(name, reason)
+            else:
+                yield from self._recover_table(table, st, reason)
+            if not self.conn.closed:
+                self.conn.execute("RELEASE SAVEPOINT exp_table")
+        for e in self.errors:
+            if e.get("table") == name and not e.get("written"):
+                e["written"] = True
+                yield (_error_comment(e) + "\n").encode()
+
+    def _fail_table(self, name: str, reason: str) -> None:
+        st = self.stats[name]
+        left = max(st["expected"] - st["exported"], 0)
+        st["failed"] += left
+        self.errors.append({"table": name, "row": None, "rows": left, "reason": reason})
+
+    def _copy_table(self, table: dict, st: dict):
         cols = ", ".join(_ident(c["name"]) for c in table["columns"])
         qt = _qualified(self.schema, table["name"])
         yield f"\nCOPY {qt} ({cols}) FROM stdin;\n".encode()
         with self.conn.cursor() as cur:
             with cur.copy(f"COPY {qt} ({cols}) TO STDOUT") as copy:
                 for chunk in copy:
-                    yield bytes(chunk)
+                    b = bytes(chunk)
+                    st["exported"] += b.count(b"\n")      # COPY text escapes newlines inside values: one line per row
+                    yield b
         yield b"\\.\n"
 
-    def _insert_table(self, table: dict):
+    def _insert_table(self, table: dict, st: dict):
         """Multi-row INSERTs. The server writes every literal (quote_nullable), so quoting is Postgres's own."""
         qt = _qualified(self.schema, table["name"])
         columns = table["columns"]
-        cols = ", ".join(_ident(c["name"]) for c in columns)
-        override = " OVERRIDING SYSTEM VALUE" if any(c.get("identity") == "always" for c in columns) else ""
-        head = f"INSERT INTO {qt} ({cols}){override} VALUES\n"
-        self.conn.execute(f"DECLARE exp_rows NO SCROLL CURSOR FOR SELECT {_row_literal(columns)} AS r FROM {qt}")
+        head = self._insert_head(table)
+        self.conn.execute(f"DECLARE exp_rows NO SCROLL CURSOR FOR "
+                          f"SELECT ctid::text AS c, {_row_literal(columns)} AS r FROM {qt}")
         first = True
+        self._seen = set()
         while True:
             rows = self.conn.execute(f"FETCH {INSERT_ROWS} FROM exp_rows").fetchall()
             if not rows:
@@ -298,14 +352,134 @@ class Export:
             batch: list[str] = []
             size = 0
             for row in rows:
+                self._seen.add(row["c"])
                 batch.append(row["r"])
                 size += len(row["r"])
                 if size >= INSERT_MAX_BYTES:
                     yield (head + ",\n".join(batch) + ";\n").encode()
+                    st["exported"] += len(batch)
                     batch, size = [], 0
             if batch:
                 yield (head + ",\n".join(batch) + ";\n").encode()
+                st["exported"] += len(batch)
         self.conn.execute("CLOSE exp_rows")
+        self._seen = set()
+
+    def _insert_head(self, table: dict) -> str:
+        qt = _qualified(self.schema, table["name"])
+        columns = table["columns"]
+        cols = ", ".join(_ident(c["name"]) for c in columns)
+        override = " OVERRIDING SYSTEM VALUE" if any(c.get("identity") == "always" for c in columns) else ""
+        return f"INSERT INTO {qt} ({cols}){override} VALUES\n"
+
+    def _recover_table(self, table: dict, st: dict, reason: str):
+        """The cursor died. Re-read the rows it had not given yet in small groups, halving a failing group
+        until each bad row is alone, so every good row still lands in the file and every bad one is counted."""
+        name = table["name"]
+        qt = _qualified(self.schema, name)
+        try:
+            ids = [r["c"] for r in self._savepoint_run(f"SELECT ctid::text AS c FROM {qt}")]
+        except psycopg.Error as exc:
+            if self.conn.closed or self.conn.broken:
+                self._fail_table(name, f"connection lost: {_reason(exc)}")
+            else:
+                self._fail_table(name, f"{reason} (and the row list could not be read: {_reason(exc)})")
+            return
+        seen = getattr(self, "_seen", set())
+        todo = [i for i in ids if i not in seen]
+        self._seen = set()
+        head = self._insert_head(table)
+        lit = _row_literal(table["columns"])
+        pending = [todo[i:i + 100] for i in range(0, len(todo), 100)]
+        while pending:
+            group = pending.pop(0)
+            if self.conn.closed or self.conn.broken:
+                left = len(group) + sum(len(g) for g in pending)
+                st["failed"] += left
+                self.errors.append({"table": name, "row": None, "rows": left, "reason": "connection lost"})
+                return
+            try:
+                rows = self._savepoint_run(
+                    f"SELECT {lit} AS r FROM {qt} WHERE ctid = ANY(%s::tid[])", (group,))
+            except psycopg.Error as exc:
+                if len(group) == 1:
+                    st["failed"] += 1
+                    self.errors.append({"table": name, "row": self._row_id(table, group[0]), "rows": 1,
+                                        "reason": _reason(exc)})
+                else:
+                    mid = len(group) // 2
+                    pending[0:0] = [group[:mid], group[mid:]]
+                continue
+            if rows:
+                yield (head + ",\n".join(r["r"] for r in rows) + ";\n").encode()
+                st["exported"] += len(rows)
+
+    def _savepoint_run(self, sql: str, params=None) -> list:
+        self.conn.execute("SAVEPOINT exp_try")
+        try:
+            rows = self.conn.execute(sql, params).fetchall()
+        except psycopg.Error:
+            if not (self.conn.closed or self.conn.broken):
+                self.conn.execute("ROLLBACK TO SAVEPOINT exp_try")
+            raise
+        self.conn.execute("RELEASE SAVEPOINT exp_try")
+        return rows
+
+    def _row_id(self, table: dict, ctid: str) -> str:
+        """Primary key of a bad row if it can still be read, else its physical position."""
+        pk: list[str] = []
+        for k in table.get("constraints", []):
+            if k["kind"] == "p":
+                m = re.search(r"\((.*)\)", k["definition"])
+                pk = [p.strip().strip('"') for p in m.group(1).split(",")] if m else []
+        known = {c["name"] for c in table["columns"]}
+        pk = [p for p in pk if p in known]
+        out = f"ctid={ctid}"
+        if pk:
+            try:
+                sel = ", ".join(f"quote_nullable({_ident(p)}::text) AS k{i}" for i, p in enumerate(pk))
+                row = self._savepoint_run(
+                    f"SELECT {sel} FROM {_qualified(self.schema, table['name'])} WHERE ctid = %s::tid", (ctid,))
+                if row:
+                    out += " pk=" + ", ".join(f"{p}={row[0][f'k{i}']}" for i, p in enumerate(pk))
+            except psycopg.Error:
+                pass
+        return out
+
+
+def _reason(exc: BaseException) -> str:
+    text = str(exc).strip().splitlines()[0] if str(exc).strip() else type(exc).__name__
+    code = getattr(exc, "sqlstate", None)
+    return f"{text} [{code}]" if code else text
+
+
+def _error_comment(e: dict) -> str:
+    if e["row"] is None:
+        line = f"-- TABLE ERROR table={_ident(e['table'])} rows_lost={e['rows']}: {e['reason']}"
+    else:
+        line = f"-- ROW ERROR table={_ident(e['table'])} {e['row']}: {e['reason']}"
+    return _CONTROL.sub(" ", line)
+
+
+def render_summary(stats: dict[str, dict], errors: list[dict]) -> str:
+    """The block at the end of the file: how many rows went in, how many failed and why."""
+    expected = sum(s["expected"] for s in stats.values())
+    exported = sum(s["exported"] for s in stats.values())
+    failed = sum(s["failed"] for s in stats.values())
+    lines = ["", "-- EXPORT SUMMARY",
+             f"-- status: {'complete, no errors' if not failed else 'COMPLETE WITH ERRORS: some rows are NOT in this file'}",
+             f"-- rows expected: {expected}", f"-- rows exported: {exported}", f"-- rows failed: {failed}"]
+    for name, s in stats.items():
+        mark = "" if not s["failed"] else "  <-- errors"
+        lines.append(f"-- table {_ident(name)}: expected {s['expected']}, exported {s['exported']}, failed {s['failed']}{mark}")
+    if failed:
+        groups = Counter()
+        for e in errors:
+            groups[(e["table"], e["reason"])] += e["rows"]
+        lines.append("-- failures grouped by table and reason:")
+        for (table, reason), n in groups.most_common():
+            lines.append(f"--   {n} row(s) in {_ident(table)}: {reason}")
+    return "\n".join(_CONTROL.sub(" ", ln) for ln in lines) + "\n"
 
 
 def _row_literal(columns: list[dict]) -> str:

@@ -157,7 +157,8 @@ DESCRIPTIONS = {
     "export_schema": (
         "A database (schema) as Postgres SQL: the structure, and the data too with include_data=true (editors). "
         "Returned inline up to a size limit; when 'truncated' is true, tell the user to download the full file in "
-        "the web app."
+        "the web app. A bad row never stops the export: it is left out, listed as a '-- ROW ERROR' comment, and the "
+        "result carries rows_exported, rows_failed and errors (table, row, reason)."
     ),
     "find_duplicates": (
         "Scan one table for records that look like the same thing (fuzzy match on its text columns, or on the "
@@ -612,14 +613,23 @@ def export_schema(user, schema: str = "master", include_data: bool = False, *, m
             if len(buf) > cap:      # one byte over is enough to know it must be cut
                 break
         name, counts = ex.filename(), ex.counts
+        errors = [{"table": e["table"], "row": e["row"], "rows": e["rows"], "reason": e["reason"]}
+                  for e in ex.errors[:100]]
+        rows_failed, rows_exported = ex.rows_failed(), ex.rows_exported()
     finally:
         ex.close()
     text, truncated = cut_sql(bytes(buf), cap)
     record(user, "schema.export", schema, {"schema": schema, "data": bool(include_data), "counts": counts,
-                                           "via": "mcp", "truncated": truncated})
+                                           "via": "mcp", "truncated": truncated,
+                                           "rows_failed": rows_failed})
     sql_text = text.decode("utf-8", errors="replace")
     note = "Cut at the inline limit. Download the full file in the web app: Database, then Download SQL." if truncated else ""
-    return {"filename": name, "sql": sql_text, "bytes": len(text), "truncated": truncated, "note": note}
+    if rows_failed:
+        note = (note + " " if note else "") + (
+            f"{rows_failed} row(s) could not be exported and are left out; each is a '-- ROW ERROR' comment "
+            "and the file ends with an EXPORT SUMMARY. See `errors`.")
+    return {"filename": name, "sql": sql_text, "bytes": len(text), "truncated": truncated, "note": note,
+            "rows_exported": rows_exported, "rows_failed": rows_failed, "errors": errors}
 
 
 def _dup(fn):
