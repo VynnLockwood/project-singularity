@@ -589,8 +589,6 @@ class _Translator:
         if (s.inhRelations or s.partbound or s.partspec or s.ofTypename or s.options or s.tablespacename
                 or s.accessMethod or (s.oncommit and s.oncommit != enums.OnCommitAction.ONCOMMIT_NOOP)):
             raise _Reject("CREATE TABLE options (inheritance, partitions, storage, tablespace) are not supported")
-        if s.if_not_exists:
-            raise _Reject("CREATE TABLE IF NOT EXISTS is not supported")
         if name in self.tables:
             raise _Reject(f"table {name!r} is created twice")
         op = {"op": "create_table", "name": name, "columns": []}
@@ -805,8 +803,6 @@ class _Translator:
         table = self._rel(s.relation)
         if s.concurrent:
             raise _Reject("CREATE INDEX CONCURRENTLY is not supported (the load runs in one transaction)")
-        if s.if_not_exists:
-            raise _Reject("CREATE INDEX IF NOT EXISTS is not supported")
         if not s.relation.inh:
             raise _Reject("CREATE INDEX ON ONLY (partitioned tables) is not supported")
         if not s.idxname:

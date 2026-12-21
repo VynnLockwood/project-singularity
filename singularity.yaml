@@ -20,6 +20,11 @@ limits:
   maxInlineScriptBytes: 20480
   maxSqlStatements: 500
 
+# Script checks: adjust valid SQL that only breaks a fixable gate rule (e.g. varchar(100) -> text for
+# created_by) and list every change in the report. false = never adjust, only explain.
+scripts:
+  autoFix: true
+
 embedding:
   model: intfloat/multilingual-e5-small
   dimension: 384

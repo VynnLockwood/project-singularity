@@ -21,7 +21,10 @@ def table(n: int) -> str:
             "  updated_by character varying(100) NOT NULL\n);\n")
 
 
-def test_blocked_rules_have_groups_and_summary():
+def test_blocked_rules_have_groups_and_summary(monkeypatch):
+    from config.siconfig import get_config
+    base = get_config()   # auto-fix would pass this script; this test is about explaining a block
+    monkeypatch.setattr(validate_mod, "get_config", lambda: {**base, "scripts": {"autoFix": False}})
     u = User.objects.create(username="ed@x.io", email="ed@x.io", role=Role.EDITOR)
     s = storage.save(u, "a.sql", "".join(table(i) for i in range(3)).encode())
     report = validate_mod.validate(s, None, "master")

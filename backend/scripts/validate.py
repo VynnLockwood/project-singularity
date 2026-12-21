@@ -18,6 +18,7 @@ Report (JSON-serializable, bounded; saved on script.report):
    "ops_summary": {"total": int, "by_op": {op: count}, "tables": [table, ...]},
    "gate": {"errors": [str], "blocked": [violation], "warnings": [violation], "truncated": int,
             "groups": [{"rule", "severity", "count", "example", "suggestion"}]},
+   "adjusted": [{"rule", "count", "change"}],               # changes made by scripts.autoFix, never silent
    "summary": str,                                            # one plain line for a failed check; "" when ok
    "tables": [{"name", "source", "rows", "orphans", "sample_orphans": [
                 {"line", "row", "column", "value", "parent": "<table>.<key>"}]}],
@@ -46,7 +47,7 @@ from schema import executor, introspect
 from schema.conn import ro_connection
 from settings_app import services as rule_service
 
-from . import storage
+from . import autofix, storage
 from .copyparse import RowStreamError
 from .mapping import apply_mapping, bind_script, suggest_mapping
 from .models import Script
@@ -72,7 +73,7 @@ def _new_report(script: Script) -> dict:
     return {
         "ok": False, "script_id": script.pk, "statements": 0, "mapping_used": None,
         "errors": [], "errors_truncated": 0, "ignored": [], "ignored_truncated": 0,
-        "skipped": [], "skipped_truncated": 0,
+        "skipped": [], "skipped_truncated": 0, "adjusted": [],
         "ops_summary": {"total": 0, "by_op": {}, "tables": []},
         "gate": {"errors": [], "blocked": [], "warnings": [], "groups": [], "truncated": 0},
         "tables": [],
@@ -359,8 +360,10 @@ def _run(report: dict, script: Script, mapping: dict | None, schema: str | None,
                    f"script has {len(ops)} operations, above the limit maxOpsPerScript ({max_ops})")
         return
     rules = rule_service.active_rules()
-    res = check.run(ops, state, rules, actor=script.owner.email, max_ops=max_ops,
-                    allow_bulk=True, schema=schema)
+    res, ops, adjusted = autofix.run_gate(
+        ops, state, rules, bool(get_config().get("scripts", {}).get("autoFix", True)),
+        actor=script.owner.email, max_ops=max_ops, allow_bulk=True, schema=schema)
+    report["adjusted"] = adjusted
     gate = report["gate"]
     for e in res.errors:
         _gate_add(gate, "errors", _clip(e))
