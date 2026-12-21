@@ -9,7 +9,7 @@ from django.utils import timezone
 from approvals import service as approvals_service
 from schema import introspect
 
-from . import storage, validate as validate_mod
+from . import autofix, storage, validate as validate_mod
 from .mapping import apply_mapping
 from .models import Script
 from .progress import as_progress, count_rows
@@ -222,6 +222,13 @@ def _bound_ops(script: Script, track) -> list[dict]:
     if mapped.issues:
         raise storage.ScriptError(f"script #{script.pk} no longer maps cleanly: {mapped.issues[0].message}")
     out = copy.deepcopy(mapped.ops)
+    if (script.report or {}).get("adjusted"):   # validation adjusted the ops: submit the same ones
+        from config.siconfig import get_config
+        from settings_app import services as rule_service
+        schema = _validated_schema(script)
+        res, out, _ = autofix.run_gate(out, introspect.snapshot(schema), rule_service.active_rules(), True,
+                                       actor=script.owner.email, allow_bulk=True, schema=schema,
+                                       max_ops=get_config()["limits"]["maxOpsPerScript"])
     for o in out:
         if o.get("op") == "bulk_insert":
             o["source"]["script_id"] = script.pk

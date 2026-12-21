@@ -431,4 +431,13 @@ describe("ScriptsTab one-click flow", () => {
     await tick();
     expect(await screen.findByText(/The check failed without a reason/)).toBeInTheDocument();
   });
+  it("lists what was adjusted to fit the rules", async () => {
+    const getScript = vi.fn(async () => ({ id: 5, name: "d.sql", size: 100, status: "validated", change_id: null,
+      report: doneReport({ adjusted: [{ rule: "auditColumns", count: 107, change: "created_by: varchar(100) -> text" }] }) }));
+    await setup({ getScript });
+    pick();
+    await tick();
+    expect(await screen.findByText(/Adjusted to fit the rules \(107\)/)).toBeInTheDocument();
+    expect(screen.getByText(/created_by: varchar\(100\) -> text in 107 places/)).toBeInTheDocument();
+  });
 });

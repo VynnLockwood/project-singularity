@@ -532,6 +532,8 @@ export interface ScriptReport {
   phase?: string;
   message?: string;
   ops_summary?: { total: number; by_op: Record<string, number>; tables: string[] };
+  /** Changes the check made to pass the rules (scripts.autoFix), never silent. */
+  adjusted?: { rule: string; count: number; change: string }[];
   /** One plain line saying why a failed check failed ("" when it passed). */
   summary?: string;
   gate?: {

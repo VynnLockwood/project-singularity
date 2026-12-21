@@ -717,6 +717,13 @@ export function ScriptsTab({ canEdit }: { canEdit: boolean }) {
         </div>
       )}
 
+      {report && (report.adjusted?.length ?? 0) > 0 && (
+        <details className="report adjusted" open>
+          <summary>Adjusted to fit the rules ({report.adjusted!.reduce((n, a) => n + a.count, 0)})</summary>
+          {report.adjusted!.map((a, i) => <p key={i}>{a.rule}: {a.change} in {a.count} {a.count === 1 ? "place" : "places"}</p>)}
+        </details>
+      )}
+
       {report && groups.length > 0 && (
         <details open={hasLogic}>
           <summary>Not imported, and why ({skipped.length}{(report.skipped_truncated ?? 0) > 0 ? "+" : ""})</summary>

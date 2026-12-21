@@ -32,6 +32,7 @@ DEFAULTS = {
         "maxLoadChunkRows": 5000,
         "maxLoadBytes": 104857600,
     },
+    "scripts": {"autoFix": True},   # adjust valid SQL that only breaks a fixable gate rule (listed in the report)
     "loads": {"ttlHours": 24, "maxOpenPerUser": 5},
     "sql": {"enabled": True},
     "embedding": {"model": "intfloat/multilingual-e5-small", "dimension": 384},
