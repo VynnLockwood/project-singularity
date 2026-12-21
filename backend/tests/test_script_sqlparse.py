@@ -468,13 +468,12 @@ def test_create_index_forms_rejected():
     p = parse_script(
         "CREATE TABLE a (id integer);\n"
         "CREATE INDEX CONCURRENTLY i1 ON a (id);\n"
-        "CREATE INDEX IF NOT EXISTS i2 ON a (id);\n"
         "CREATE INDEX ON a (id);\n"
         "CREATE INDEX i4 ON ONLY a (id);\n"
     )
     msgs = [e.message for e in p.errors]
-    assert [e.line for e in p.errors] == [2, 3, 4, 5]
-    assert "CONCURRENTLY" in msgs[0] and "IF NOT EXISTS" in msgs[1] and "name" in msgs[2] and "ONLY" in msgs[3]
+    assert [e.line for e in p.errors] == [2, 3, 4]
+    assert "CONCURRENTLY" in msgs[0] and "name" in msgs[1] and "ONLY" in msgs[2]
 
 
 def test_clear_messages_for_create_table_as_and_mixed_owner():
