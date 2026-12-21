@@ -45,7 +45,7 @@ Data quality: find_duplicates, list_duplicates, get_duplicate, then merge_duplic
 Settings, gate rules and roles: get_settings, get_rule_history and list_users, then propose_config_change. These always wait for an approver; a role change needs an admin to approve (making or unmaking an admin: the god admin).
 Database access (admins only): get_user_access and set_user_access read and replace one person's per-database grants; applied at once and audited.
 Backups (approvers): create_backup and list_backups. Restoring is done by a person, not here.
-Whole SQL files: submit_script parses a pg_dump-style script into the same gated operations (small scripts inline;
+Whole SQL files: call get_script_syntax FIRST (exact syntax, types, live rules, a template that passes, fixes for common errors), then submit_script parses a pg_dump-style script into the same gated operations (small scripts inline;
 big ones are uploaded in the web app, then validate_script with the script_id). export_schema returns a database as SQL.
 Big data: when a table needs more rows than propose_change takes, load them yourself with begin_load, append_rows
 (about 2,000 rows per call, header-less CSV) and finish_load, which submits one approvable change. Never ask the person
@@ -265,7 +265,7 @@ async def list_pending() -> dict:
 @mcp.tool(
     name="submit_script",
     description=(
-        "Upload a small pg_dump-style SQL file inline (text, <= maxInlineScriptBytes; check get_settings for the cap), "
+        "Call get_script_syntax first: it lists the exact syntax that passes. Upload a small pg_dump-style SQL file inline (text, <= maxInlineScriptBytes; check get_settings for the cap), "
         "validate it against the gate and submit it as one approvable Change. No raw SQL is executed: the script is "
         "parsed into gated operations. Extensions, sequences (and their nextval defaults), grants and functions/triggers/"
         "policies are skipped, never run, and listed in report.skipped with a reason (skipped logic means that logic "
@@ -304,9 +304,22 @@ async def cancel_load(load_id: int) -> dict:
 
 
 @mcp.tool(
+    name="get_script_syntax",
+    description=(
+        "READ THIS BEFORE writing a SQL script for submit_script. Returns the exact statements, types and defaults a "
+        "script may use, the live design rules (which ones are auto-fixed), limits, a template that passes the check, "
+        "and a copy-paste fix for each common error. Writing the script from this passes on the first try."
+    ),
+)
+async def get_script_syntax() -> dict:
+    return await run("get_script_syntax")
+
+
+@mcp.tool(
     name="validate_script",
     description=(
-        "Re-validate a previously uploaded script and return the trimmed report "
+        "Re-validate a previously uploaded script and return the trimmed report (see get_script_syntax for what passes; "
+        "report.summary says why a script failed and report.adjusted lists what was fixed for you) "
         "(errors with line numbers, ignored statements, ops summary, gate result, orphan samples, dry-run rows). "
         "Returns the same report as at upload, so re-validation is idempotent. Leave schema out and the database the file names "
         "(master_thach.x) is used when it exists; the report says which one in schema and schema_source."
@@ -318,7 +331,8 @@ async def validate_script(script_id: int, mapping: dict | None = None, schema: s
 
 @mcp.tool(
     name="get_script",
-    description="Status, stored report and change link of an uploaded/validated/submitted script.",
+    description=("Status, stored report and change link of an uploaded/validated/submitted script. If it failed, read "
+                  "report.summary, report.errors[].fix and report.gate.groups; get_script_syntax has the exact syntax."),
 )
 async def get_script(script_id: int) -> dict:
     return await run("get_script", script_id=script_id)

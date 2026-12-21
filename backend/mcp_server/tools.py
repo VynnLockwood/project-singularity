@@ -38,6 +38,7 @@ TOOL_ROLES = {
     "list_pending": "editor",
     "submit_script": "editor",
     "validate_script": "editor",
+    "get_script_syntax": "editor",
     "get_script": "editor",
     "list_changes": "viewer",
     "read_rows": "viewer",
@@ -1032,6 +1033,12 @@ def submit_script(user, name: str, content: str, mapping: dict | None = None, sc
     return out
 
 
+def get_script_syntax(user) -> dict:
+    """The exact syntax a script may use, the live rules, a template that passes, and a fix for each common error."""
+    from scripts import syntax
+    return syntax.get_script_syntax()
+
+
 def validate_script(user, script_id: int, mapping: dict | None = None, schema: str | None = None) -> dict:
     from accounts import access
 
@@ -1130,6 +1137,7 @@ IMPL = {
     "get_load": get_load,
     "cancel_load": cancel_load,
     "validate_script": validate_script,
+    "get_script_syntax": get_script_syntax,
     "get_script": get_script,
     "list_changes": list_changes,
     "get_audit_log": get_audit_log,

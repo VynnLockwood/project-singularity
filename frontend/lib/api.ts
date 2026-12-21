@@ -521,7 +521,7 @@ export interface ScriptReport {
   schema?: string;
   schema_source?: "chosen" | "detected" | "default";
   detected_schema?: string | null;
-  errors: { kind: string; line: number; statement: string; message: string }[];
+  errors: { kind: string; line: number; statement: string; message: string; fix?: string }[];
   errors_truncated?: number;
   ignored: { line: number; statement: string }[];
   ignored_truncated?: number;
