@@ -407,4 +407,28 @@ describe("ScriptsTab one-click flow", () => {
     expect(screen.queryByText(/^Ready:/)).not.toBeInTheDocument();
     expect(screen.queryByText(/50\.3 MB ·|d\.sql/)).not.toBeInTheDocument();
   });
+  it("shows blocked rule groups when there are no parse errors", async () => {
+    const report = doneReport({
+      ok: false, errors: [], summary: "Blocked by 107 rule hit(s): auditColumns x107",
+      gate: { errors: [], blocked: [{ rule: "auditColumns", severity: "block", message: "column a.created_by must be text, not varchar(100)", op_index: 0, suggestion: "text" }],
+              warnings: [], groups: [{ rule: "auditColumns", severity: "block", count: 107, example: "column a.created_by must be text, not varchar(100)", suggestion: "text" }] },
+    });
+    const getScript = vi.fn(async () => ({ id: 5, name: "d.sql", size: 100, status: "uploaded", change_id: null, report }));
+    await setup({ getScript });
+    pick();
+    await tick();
+    expect(await screen.findByText(/Blocked by 107 rule hit/)).toBeInTheDocument();
+    expect(screen.getByText(/auditColumns/, { selector: ".rule-group strong" })).toBeInTheDocument();
+    expect(screen.getByText(/107 hits/)).toBeInTheDocument();
+    expect(screen.getByText(/Suggested: text/)).toBeInTheDocument();
+  });
+
+  it("never renders an empty failure", async () => {
+    const getScript = vi.fn(async () => ({ id: 5, name: "d.sql", size: 100, status: "uploaded", change_id: null,
+      report: doneReport({ ok: false, errors: [], gate: { errors: [], blocked: [], warnings: [], groups: [] } }) }));
+    await setup({ getScript });
+    pick();
+    await tick();
+    expect(await screen.findByText(/The check failed without a reason/)).toBeInTheDocument();
+  });
 });

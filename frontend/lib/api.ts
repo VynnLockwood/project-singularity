@@ -510,6 +510,8 @@ export const updateUser = (id: number, fields: { role?: Role; active?: boolean }
 
 // ---- scripts: pg_dump-style SQL intake (editor only) ---------------------------
 
+export interface GateHit { rule: string; severity: string; message: string; op_index?: number; suggestion?: string | null }
+
 export interface ScriptReport {
   ok: boolean;
   script_id: number;
@@ -530,7 +532,14 @@ export interface ScriptReport {
   phase?: string;
   message?: string;
   ops_summary?: { total: number; by_op: Record<string, number>; tables: string[] };
-  gate?: { errors: string[]; truncated?: number };
+  /** One plain line saying why a failed check failed ("" when it passed). */
+  summary?: string;
+  gate?: {
+    errors: string[]; truncated?: number;
+    blocked?: GateHit[]; warnings?: GateHit[];
+    /** One entry per rule: how many hits, one example and the rule's own suggestion. */
+    groups?: { rule: string; severity: "block" | "warn"; count: number; example: string; suggestion: string | null }[];
+  };
   tables?: { name: string; source: string; rows: number; orphans: number; sample_orphans: { line: number; row: number; column: string; value: string; parent: string }[] }[];
   dry_run?: { ok: boolean; skipped: boolean; error: string | null; rows_loaded: Record<string, number> };
   /** Real progress of a running check (see JobProgress); `activity` stays after it ends. */

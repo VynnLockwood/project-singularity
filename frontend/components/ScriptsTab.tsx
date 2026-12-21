@@ -676,6 +676,7 @@ export function ScriptsTab({ canEdit }: { canEdit: boolean }) {
 
       {report && !report.ok && (
         <div className="report">
+          {report.summary && <p className="problems"><strong>{report.summary}</strong></p>}
           {report.errors.map((e, i) => {
             const x = explain(e);
             return (
@@ -695,6 +696,23 @@ export function ScriptsTab({ canEdit }: { canEdit: boolean }) {
           {orphanCount > 0 && <p className="problems">{orphanCount} rows point at a parent row that does not exist, in {(report.tables ?? []).filter((t) => t.orphans > 0).length} table(s).</p>}
           {report.dry_run && !report.dry_run.skipped && !report.dry_run.ok && report.dry_run.error && (
             <p className="problems">The trial load failed: {report.dry_run.error}</p>
+          )}
+          {(report.gate?.groups ?? []).map((g) => (
+            <div key={`${g.rule}-${g.severity}`} className="problems rule-group">
+              <p><strong>{g.rule}</strong>: {g.count} {g.count === 1 ? "hit" : "hits"} ({g.severity === "block" ? "blocks the script" : "warning"})</p>
+              <p>{g.example}</p>
+              {g.suggestion && <p>Suggested: {g.suggestion}</p>}
+            </div>
+          ))}
+          {(report.gate?.blocked?.length ?? 0) > 0 && (
+            <details>
+              <summary>Rule hits, first {report.gate!.blocked!.length}</summary>
+              {report.gate!.blocked!.map((v, i) => <p key={i}>[{v.rule}] {v.message}</p>)}
+            </details>
+          )}
+          {!report.summary && !report.errors.length && !(report.gate?.errors?.length) && !(report.gate?.groups?.length) && orphanCount === 0
+            && !(report.dry_run && !report.dry_run.skipped && !report.dry_run.ok && report.dry_run.error) && (
+            <p className="problems">The check failed without a reason; run it again.</p>
           )}
         </div>
       )}
