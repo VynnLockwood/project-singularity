@@ -66,6 +66,9 @@ SPECS = {
          "mapping": {"type": "object", "description": "optional table/column mapping; omit to auto-suggest"},
          "schema": {"type": "string", "description": "optional: the database to check against; default is the one the file names (master_thach.x) if it exists, else master"}},
         ["name", "content"]),
+    "get_script_syntax": (
+        "The exact syntax a SQL script may use, the live rules, a template that passes and a fix for each common error. "
+        "Read it before writing a script.", {}, []),
     "validate_script": (
         "Re-validate an uploaded script and return the trimmed report (errors with line numbers, gate result, "
         "orphan samples, dry-run rows).",

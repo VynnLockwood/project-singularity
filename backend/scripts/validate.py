@@ -47,7 +47,7 @@ from schema import executor, introspect
 from schema.conn import ro_connection
 from settings_app import services as rule_service
 
-from . import autofix, storage
+from . import autofix, hints, storage
 from .copyparse import RowStreamError
 from .mapping import apply_mapping, bind_script, suggest_mapping
 from .models import Script
@@ -56,6 +56,7 @@ from .rowsource import make_row_source
 from .sqlparse import parse_script
 
 MAX_ERRORS = 200
+MAX_FIXES = 20   # errors that carry a `fix` text (an MCP client sees 20 errors)
 MAX_IGNORED = 100
 MAX_VIOLATIONS = 200
 MAX_SAMPLES = 10
@@ -85,8 +86,11 @@ def _add_error(report: dict, kind: str, line: int, statement: str, message: str)
     if len(report["errors"]) >= MAX_ERRORS:
         report["errors_truncated"] += 1
         return
-    report["errors"].append({"kind": kind, "line": line, "statement": _clip(statement, 200),
-                             "message": _clip(message)})
+    entry = {"kind": kind, "line": line, "statement": _clip(statement, 200), "message": _clip(message)}
+    fix = hints.fix_for(message) if len(report["errors"]) < MAX_FIXES else None   # keeps the stored report small
+    if fix:
+        entry["fix"] = fix
+    report["errors"].append(entry)
 
 
 def _ignored(report: dict, entries: list[str]) -> None:

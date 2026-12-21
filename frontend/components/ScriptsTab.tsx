@@ -682,7 +682,7 @@ export function ScriptsTab({ canEdit }: { canEdit: boolean }) {
             return (
               <div key={i} className="problems">
                 <p>{x.text}</p>
-                <p>{x.fix}</p>
+                <p>{e.fix ?? x.fix}</p>
                 <details>
                   <summary>Details</summary>
                   <p>[{e.kind}] line {e.line}: {e.message}</p>

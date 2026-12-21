@@ -440,4 +440,13 @@ describe("ScriptsTab one-click flow", () => {
     expect(await screen.findByText(/Adjusted to fit the rules \(107\)/)).toBeInTheDocument();
     expect(screen.getByText(/created_by: varchar\(100\) -> text in 107 places/)).toBeInTheDocument();
   });
+  it("shows the fix the check gives for an error", async () => {
+    const getScript = vi.fn(async () => ({ id: 5, name: "d.sql", size: 100, status: "uploaded", change_id: null,
+      report: doneReport({ ok: false, errors: [{ kind: "parse", line: 3, statement: "CREATE TABLE a (c money)",
+        message: "column c: type money is not supported", fix: "Use one of these types: text, integer" }] }) }));
+    await setup({ getScript });
+    pick();
+    await tick();
+    expect(await screen.findByText("Use one of these types: text, integer")).toBeInTheDocument();
+  });
 });
