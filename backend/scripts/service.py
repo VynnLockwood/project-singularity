@@ -229,11 +229,15 @@ def _bound_ops(script: Script, track) -> list[dict]:
 
 
 def trim_report(report: dict) -> dict:
-    """A validation report small enough for an AI client: at most 20 errors, 20 skipped statements and 10 sample orphans per table."""
+    """A validation report small enough for an AI client: at most 20 errors, 20 skipped statements, 20 blocked and 20 warning hits (gate.groups keep the counts)
+    and 10 sample orphans per table."""
     out = dict(report)
     out["errors"] = report.get("errors", [])[:20]
     skipped = report.get("skipped", [])
     out["skipped"] = skipped[:20]
     out["skipped_truncated"] = report.get("skipped_truncated", 0) + max(0, len(skipped) - 20)
+    gate = report.get("gate")
+    if isinstance(gate, dict):   # the groups carry the counts, so the raw hits can be cut
+        out["gate"] = {**gate, "blocked": gate.get("blocked", [])[:20], "warnings": gate.get("warnings", [])[:20]}
     out["tables"] = [{**t, "sample_orphans": t.get("sample_orphans", [])[:10]} for t in out.get("tables", [])]
     return out

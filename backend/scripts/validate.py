@@ -16,7 +16,9 @@ Report (JSON-serializable, bounded; saved on script.report):
    "ignored": [{"line", "statement"}], "ignored_truncated": int,
    "skipped": [{"line", "statement", "reason", "kind"}], "skipped_truncated": int,
    "ops_summary": {"total": int, "by_op": {op: count}, "tables": [table, ...]},
-   "gate": {"errors": [str], "blocked": [violation], "warnings": [violation], "truncated": int},
+   "gate": {"errors": [str], "blocked": [violation], "warnings": [violation], "truncated": int,
+            "groups": [{"rule", "severity", "count", "example", "suggestion"}]},
+   "summary": str,                                            # one plain line for a failed check; "" when ok
    "tables": [{"name", "source", "rows", "orphans", "sample_orphans": [
                 {"line", "row", "column", "value", "parent": "<table>.<key>"}]}],
    "dry_run": {"ok": bool, "skipped": bool, "error": str | None, "rows_loaded": {table: rows},
@@ -72,7 +74,7 @@ def _new_report(script: Script) -> dict:
         "errors": [], "errors_truncated": 0, "ignored": [], "ignored_truncated": 0,
         "skipped": [], "skipped_truncated": 0,
         "ops_summary": {"total": 0, "by_op": {}, "tables": []},
-        "gate": {"errors": [], "blocked": [], "warnings": [], "truncated": 0},
+        "gate": {"errors": [], "blocked": [], "warnings": [], "groups": [], "truncated": 0},
         "tables": [],
         "dry_run": {"ok": False, "skipped": True, "error": None, "rows_loaded": {}},
     }
@@ -226,9 +228,11 @@ def validate(script: Script, mapping: dict | None, schema: str | None = None, pr
         _add_error(report, "rows", 0, "", f"unexpected error: {_clip(exc)}")
         report["dry_run"] = {"ok": False, "skipped": report["dry_run"]["skipped"],
                              "error": f"unexpected: {type(exc).__name__}: {exc}", "rows_loaded": {}}
+    report["gate"]["groups"] = _group_gate(report["gate"])
     report["ok"] = (not report["errors"] and not report["errors_truncated"] and not report["gate"]["errors"]
                     and not report["gate"]["blocked"] and all(t["orphans"] == 0 for t in report["tables"])
                     and report["dry_run"]["ok"])
+    report["summary"] = _summary_line(report)
     _save(script, report, kept)
     return report
 
@@ -386,6 +390,43 @@ def _run(report: dict, script: Script, mapping: dict | None, schema: str | None,
         return
     dry["ok"] = True
     dry["rows_loaded"] = {o["table"]: o["expected_rows"] for o in res.operations if o["op"] == "bulk_insert"}
+
+
+def _group_gate(gate: dict) -> list[dict]:
+    """One entry per (rule, severity): how many hits, one example message and the rule's suggestion."""
+    groups: dict[tuple, dict] = {}
+    for key, severity in (("blocked", "block"), ("warnings", "warn")):
+        for v in gate[key]:
+            g = groups.setdefault((v.get("rule"), severity), {
+                "rule": v.get("rule"), "severity": severity, "count": 0,
+                "example": _clip(v.get("message", ""), 300), "suggestion": v.get("suggestion")})
+            g["count"] += 1
+    return list(groups.values())
+
+
+def _summary_line(report: dict) -> str:
+    """One plain line for a failed check: the first stage that failed and how much. Empty when ok."""
+    if report["ok"]:
+        return ""
+    errs = report["errors"]
+    if errs:
+        kinds = sorted({e["kind"] for e in errs})
+        more = f" (+{report['errors_truncated']} more)" if report["errors_truncated"] else ""
+        return f"{len(errs)} problem(s) in the file ({', '.join(kinds)}); first: line {errs[0]['line']}: {errs[0]['message']}{more}"
+    gate = report["gate"]
+    if gate["errors"]:
+        return f"{len(gate['errors'])} gate error(s); first: {gate['errors'][0]}"
+    blocked = [g for g in gate.get("groups", []) if g["severity"] == "block"]
+    if blocked:
+        names = ", ".join(f"{g['rule']} x{g['count']}" for g in blocked[:5])
+        return f"Blocked by {sum(g['count'] for g in blocked)} rule hit(s): {names}"
+    orphans = sum(t["orphans"] for t in report["tables"])
+    if orphans:
+        return f"{orphans} row(s) point at a parent row that does not exist"
+    dry = report["dry_run"]
+    if not dry["ok"] and dry.get("error"):
+        return f"The trial load failed: {dry.get('safe_error') or dry['error']}"
+    return "The check failed without a reason; run it again"
 
 
 def _gate_add(gate: dict, key: str, item) -> None:
